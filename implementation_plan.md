@@ -101,7 +101,8 @@ size; replace it with the Phase 4 timing.
 | Geometry | All pairs within the cutoff | 5 Å |
 
 The largest distance between any two atoms in a sample of 13,080 molecules is 11.6 Å,
-so a 0–12 Å radial basis covers the sample. Force-field simulations typically use
+and the largest cached non-covalent pair is 12.04 Å, so the radial basis spans
+0–13 Å. Force-field simulations typically use
 cutoffs of about 8–12 Å to limit cost in large periodic systems; these molecules are
 small and isolated, so every pair is kept.
 
@@ -157,7 +158,7 @@ both the covalent features and the conjugation edges.
 
 ```
 configs/        base.yaml, one file per run type
-data/           build_cache.py, make_splits.py, targets.py, features, dataset_loader.py
+data/           make_splits.py, targets.py, features.py, build_cache.py, dataset.py
 splits/         main.json, size.json
 model/          qe_gnn.py and modules
 training/       train.py, losses.py, evaluate.py
@@ -209,32 +210,50 @@ Baseline on validation (training mean, plus the atom reference for energies):
 | size (small) | 0.780 eV | 0.711 | 0.460 | 1.099 | 1.104 | 1.170 | 172.2 | 6.18 | 3.22 |
 
 ### Phase 2: Features and cache
-- [ ] Build molecules from `gdb9.sdf`, matched to PyG entries by `data.name`;
+- [x] Build molecules from `gdb9.sdf`, matched to PyG entries by `data.name`;
       check atom order and element match for every molecule
-- [ ] Keep only molecules from the Phase 1 list; stop with an error if any of them
+- [x] Keep only molecules from the Phase 1 list; stop with an error if any of them
       fails sanitization
-- [ ] Count hydrogens with `GetTotalNumHs(includeNeighbors=True)`
-- [ ] Atom charges: MMFF94 partial charges from RDKit; add them to node features in
+- [x] Count hydrogens with `GetTotalNumHs(includeNeighbors=True)`
+- [x] Atom charges: MMFF94 partial charges from RDKit; add them to node features in
       place of Gasteiger charges
-- [ ] Non-covalent edges: all atom pairs 3 or more bonds apart, both directions, no
+- [x] Non-covalent edges: all atom pairs 3 or more bonds apart, both directions, no
       distance cutoff, with the features in 3.6
-- [ ] Covalent edges: bond features from the sanitized molecule (see 3.7)
-- [ ] Conjugation edges: conjugated bonds with the cumulene correction in 3.7
+- [x] Covalent edges: bond features from the sanitized molecule (see 3.7)
+- [x] Conjugation edges: conjugated bonds with the cumulene correction in 3.7
       (empty edge sets must work)
-- [ ] Geometry edges: store distances only
-- [ ] Remove the catch-all `except`; log failures with the molecule name and stop
-- [ ] Remove PySCF path if unused
-- [ ] Build one cache for all molecules; splits select by index
-- [ ] Tests on hand-checked molecules (methane, water, ethanol, butane, benzene, a
+- [x] Geometry edges: store distances only
+- [x] Remove the catch-all `except`; log failures with the molecule name and stop
+- [x] Remove PySCF path if unused
+- [x] Build one cache for all molecules; splits select by index
+- [x] Tests on hand-checked molecules (methane, water, ethanol, butane, benzene, a
       charged molecule, butadiene, allene): conjugation flags, H counts, H-bond flags, edge sets (1-2 and 1-3 absent, 1-4
       flagged), charges sum to the molecular charge, empty edge sets work
-- [ ] Report count of constant feature columns on main train; drop those that are
+- [x] Report count of constant feature columns on main train; drop those that are
 
 **Done when:** every eligible molecule is processed and the tests pass.
 
+**Result (2026-11-27):** all 128,972 molecules processed (about 3 minutes, 1.2 GB);
+36 tests pass. No feature column is constant on main train. 1,290 molecules
+cross-checked against PyG (bonds, targets, distances) with no mismatch.
+
+| Item | Value |
+|---|---|
+| Node / covalent / conjugation / non-covalent features | 20 / 9 / 5 / 14 |
+| Edges: covalent, conjugation, non-covalent, geometry | 4.8 M, 0.45 M, 27.6 M, 36.3 M |
+| Molecules with no conjugation edge | 80,484 (62%) |
+| Molecules with no non-covalent edge | 7 |
+| C/N/O/F atoms with attached H | 67% (old code: 3%) |
+| Non-covalent pairs with zero electrostatic term | 73% (every 7th edge) |
+
+Files: `data/features.py`, `data/build_cache.py`, `data/dataset.py`.
+Geometry edges no longer need `torch-cluster`.
+
 ### Phase 3: Model and loss
 - [ ] Radial basis (20–50 functions) computed inside the model: geometry 0–5 Å with
-      a smooth cutoff; non-covalent 0–12 Å, no cutoff
+      a smooth cutoff; non-covalent 0–13 Å (largest cached pair 12.04 Å), no cutoff
+- [ ] Check the scaled van der Waals term: its largest value is about 26 standard
+      deviations; clip if training is unstable
 - [ ] Non-covalent aggregation: compare sum and mean (or distance-weighted) messages
       on validation, because dense edge sets grow with molecule size
 - [ ] Readout: sum of per-atom contributions for zpve, u0, u298, h298, g298;
@@ -258,6 +277,7 @@ Baseline on validation (training mean, plus the atom reference for energies):
 - [ ] Never overwrite an existing run folder without an explicit flag
 - [ ] Log per-property validation MAE and NLL each epoch
 - [ ] Debug run on 5,000 molecules
+- [ ] Speed up data loading if needed: about 58 s per epoch estimated with no workers
 - [ ] Time one full epoch and record peak GPU memory; set the epoch count
 
 **Done when:** an interrupted run resumes correctly and the time per run is recorded.
