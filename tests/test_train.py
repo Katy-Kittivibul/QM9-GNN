@@ -191,7 +191,9 @@ class Training(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.train('a', seed=1, resume=True)
         with self.assertRaises(ValueError):
-            self.train('a', config('train.lr=1.0e-3'), resume=True)
+            changed = config()
+            changed['train']['lr'] *= 2
+            self.train('a', changed, resume=True)
         with self.assertRaises(ValueError):
             self.train('a', resume=True, overwrite=True)
 
