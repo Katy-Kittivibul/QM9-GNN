@@ -1,0 +1,370 @@
+# Implementation Plan: Trustworthy Multi-Stream GNN on QM9
+
+Working document. Tick boxes and fill in the logs as the project progresses.
+When the project is finished, move the lasting content into `README.md` and delete
+this file (Phase 9).
+
+## 1. Goal
+
+**Question:** when can we trust this model's predictions and its explanations?
+
+| # | Sub-question | Evidence |
+|---|---|---|
+| Q1 | Are the uncertainty estimates calibrated and useful? | Coverage, NLL, selective prediction |
+| Q2 | Are the explanations faithful and stable? | Occlusion, deletion test, randomization, agreement across seeds |
+| Q3 | What breaks under a shift to larger molecules? | Same metrics, small vs. 9-heavy-atom test sets |
+| Q4 (optional) | Does fine-tuning restore trust as well as accuracy? | Same metrics before and after |
+
+**Out of scope:** equivariant networks, drug design, DFT validation, other datasets,
+benchmark records, leave-one-stream-out retraining.
+
+A negative result is a valid result. Report what the tests show.
+
+## 2. Known problems in the current code
+
+Found by code review and checks on the old checkpoint (test cache or a sample of it).
+
+| Problem | Evidence | Fixed in |
+|---|---|---|
+| Attached hydrogens counted wrongly | 3% of C/N/O/F atoms show any H; ncov donor flag set on 2.5% of edges | Phase 2 |
+| Molecules rebuilt without formal charges | 6% of 2,159 sampled fail RDKit sanitization | Phase 2 |
+| Preprocessing hides failures | `except Exception` replaces features with zeros | Phase 2 |
+| "Non-covalent" edges are wrong | No distance; only pairs involving N/O/F; bonded pairs included | Phase 2 |
+| Conjugation stream largely repeats covalent | Same `edge_index`, overlapping features | Phase 2 |
+| Geometry distance basis too coarse | 4 radial functions | Phase 3 |
+| Raw total energies, average-style pooling | u0 MAE 44.6 eV; atom-count linear fit gets 0.85 eV | Phases 1, 3 |
+| Loss weights saturated | 9 of 12 `log_vars` at the -5 clamp | Phase 3 |
+| Checkpoint chosen by a changing loss | Validation loss includes learned weights | Phase 4 |
+| Energies labelled kcal/mol | PyG values are in eV | Phase 6 |
+| Atom maps drawn on the wrong molecules | SDF index used as test-cache index | Phase 6 |
+| Sequential split | `data/dataset_loader.py` | Phase 1 |
+
+## 3. Fixed decisions
+
+Change these only deliberately, and note the change in the decision log.
+
+### 3.1 Main split (random 3/5 of QM9)
+**Eligible molecules:** 128,972 of 130,791. The other 1,819 (1.4%) are excluded
+because their SDF bond table gives a carbon a total bond order above four, so RDKit
+sanitization fails. No repair is attempted.
+
+A random 3/5 of the eligible molecules (77,383), split seed 42.
+
+| Set | Share | Molecules | Used for |
+|---|---|---|---|
+| train | 70% | 54,168 | Fitting |
+| val | 10% | 7,738 | Checkpoints and settings |
+| cal | 5% | 3,869 | Conformal calibration only |
+| test | 15% | 11,608 | Final evaluation only |
+
+### 3.2 Size-shift split (drawn from all eligible molecules)
+
+| Set | Heavy atoms | Molecules |
+|---|---|---|
+| small_train | ≤ 8 | 15,057 |
+| small_val | ≤ 8 | 2,151 |
+| small_cal | ≤ 8 | 1,076 |
+| small_test | ≤ 8 | 3,226 |
+| large_test | 9 | 12,000 |
+| large_finetune (optional) | 9 | 1,000 |
+| large_finetune_val (optional) | 9 | 500 |
+| large_recal (optional) | 9 | 1,000 |
+
+All sets within a split are disjoint. The two splits are independent experiments:
+never evaluate a model from one split on the sets of the other.
+
+### 3.3 Rules
+- Split indices are generated once, saved, and committed.
+- All ensemble members share the main split. Only the training seed differs.
+- Target means, standard deviations and per-element energy references come from the
+  training set of the split in use, and are stored in that run's checkpoint.
+- Test sets are not used for any choice. Debug on train and val.
+
+### 3.4 Training runs
+
+| ID | Model | Split | Seed | Purpose |
+|---|---|---|---|---|
+| E0–E4 | Full | main | 0–4 | Ensemble, stability |
+| G0 | Equal-weight gate | main | 0 | Indicative check of the gate |
+| S0 | Full | size | 0 | Distribution shift |
+| T1 (optional) | S0 fine-tuned | large_finetune | 0 | Recovery |
+| T2 (optional) | From scratch | large_finetune | 0 | Comparison for T1 |
+
+Seven main runs. The earlier estimate of 3–4 h per run is unmeasured for the new data
+size; replace it with the Phase 4 timing.
+
+### 3.5 Distance ranges
+
+| Stream | Pairs | Range |
+|---|---|---|
+| Non-covalent | All pairs 3 or more bonds apart | No cutoff |
+| Geometry | All pairs within the cutoff | 5 Å |
+
+The largest distance between any two atoms in a sample of 13,080 molecules is 11.6 Å,
+so a 0–12 Å radial basis covers the sample. Force-field simulations typically use
+cutoffs of about 8–12 Å to limit cost in large periodic systems; these molecules are
+small and isolated, so every pair is kept.
+
+### 3.6 Non-covalent edges follow the MMFF94 force field
+
+| Pair | Treatment |
+|---|---|
+| 1-2 (bonded), 1-3 (angle) | Excluded |
+| 1-4 (torsion) | Included and flagged; electrostatic term scaled by 0.75; van der Waals unscaled |
+| 1-5 and further, or not connected | Included, unscaled |
+
+| Edge feature | Definition |
+|---|---|
+| Distance | Radial basis of r |
+| Electrostatic term | 332.07 qᵢqⱼ / (r + 0.05), with the 1-4 scale (kcal/mol) |
+| van der Waals term | MMFF94 buffered 14-7 energy using the 3rd and 4th values of `GetMMFFVdWParams` (R*, ε) |
+| Hydrogen-bond candidate | H on N or O paired with N, O or F (no angle check) |
+| Element types | Both atoms |
+| 1-4 flag | 1 for pairs 3 bonds apart |
+
+Scale the two energy terms with training-set statistics, and clip or transform extreme
+short-range values.
+
+Charges and parameters: MMFF94 in RDKit assigned both for all 13,204 sampled molecules
+that passed sanitization. **Do not use the QM9 Mulliken charges as inputs:** they come
+from the same quantum calculations as the targets.
+
+Limitations: MMFF94 charges depend on connectivity, not conformation; the input
+geometries are DFT-optimised; this stream overlaps with the geometry stream below 5 Å.
+
+Checked on test molecules: the electrostatic formula and the van der Waals
+parameters above reproduce RDKit's MMFF94 energy terms. MMFF94 gives alkyl C and H
+zero charge, so the electrostatic term is zero for many pairs.
+
+### 3.7 The four edge streams
+
+| Stream | Edges | Features | Meaning and limits |
+|---|---|---|---|
+| Covalent | Bonded pairs | Bond order (single, double, triple, aromatic), in ring, conjugated, stereo | Bond graph. Stereo must be assigned from 3D, otherwise drop it |
+| Conjugation | Conjugated bonds (subset of covalent) | Bond order, aromatic, in ring | RDKit's graph rule for delocalisation; ignores planarity and hyperconjugation |
+| Non-covalent | All pairs 3 or more bonds apart | See 3.6 | Force-field non-bonded pairs within one molecule, including 1-4 |
+| Geometry | All pairs within 5 Å, bonded or not | Radial basis of distance | Spatial proximity; distances only, no explicit angles or chirality |
+
+All edges are stored in both directions. The streams overlap by design: conjugation is
+inside covalent, and geometry overlaps both covalent and non-covalent.
+
+**Cumulene correction:** RDKit flags both double bonds of an allene as conjugated,
+although their π systems are perpendicular. A double bond whose only flagged
+neighbour is the other double bond on a shared atom is treated as not conjugated, in
+both the covalent features and the conjugation edges.
+
+## 4. Target layout
+
+```
+configs/        base.yaml, one file per run type
+data/           build_cache.py, make_splits.py, targets.py, features, dataset_loader.py
+splits/         main.json, size.json
+model/          qe_gnn.py and modules
+training/       train.py, losses.py, evaluate.py
+uncertainty/    ensemble.py, conformal.py, metrics.py
+xai/            gate.py, occlusion.py, integrated_gradients.py, tests.py
+tests/          pytest checks
+results/<run>/  checkpoint, config, log, predictions
+legacy/         old results (not committed)
+```
+
+## 5. Phases
+
+Run everything from the project root inside `conda activate qe_gnn`.
+Import `torch` before `numpy` or `rdkit`; otherwise its DLLs fail to load on Windows.
+
+### Phase 0: Safety and setup
+- [x] Move old `results/` and `data/cache/` to `legacy/` (do not delete)
+- [x] `.gitignore`: add `qm9_data/`, `data/cache/`, `legacy/`, `Papers/`
+- [x] `.gitignore`: keep the manuscript and proposal out of the repository:
+      `docs/QE_GNN_Manuscript_Preliminary.docx`, `docs/QE_GNN_Research_Proposal.tex`,
+      `docs/QE_GNN.pdf`, `docs/QE_GNN/`
+- [x] Add `environment.yml` from the `qe_gnn` environment
+- [x] `git init` and first commit
+
+**Done when:** the commit contains no data, manuscript, proposal or third-party PDF,
+and no file over 100 MB.
+
+### Phase 1: Splits and targets
+- [x] List eligible molecules (pass sanitization) and excluded names; save both
+- [x] `data/make_splits.py` writes `splits/main.json` and `splits/size.json`
+- [x] Per-element linear reference for u0, u298, h298, g298 (H, C, N, O, F counts),
+      fitted on train; the model learns the standardised residual
+- [x] Other targets: standardise with train statistics
+- [x] One function to transform targets and one to invert, including variances
+      (variance scales by std²; the energy reference shifts only the mean)
+- [x] Tests: set sizes, no overlap, size rule, same file from same seed,
+      transform followed by inverse returns the original
+
+**Done when:** tests pass and both split files are committed.
+
+**Result (2026-11-27):** 17 tests pass (`python -m unittest discover -s tests`).
+`environment.yml` has not been tested by creating a fresh environment (Phase 9).
+
+Baseline on validation (training mean, plus the atom reference for energies):
+
+| Split | u0 MAE | zpve | homo | lumo | gap | dipole | r2 | polar | cv |
+|---|---|---|---|---|---|---|---|---|---|
+| main | 0.860 eV | 0.723 | 0.449 | 1.048 | 1.082 | 1.177 | 209.1 | 6.31 | 3.24 |
+| size (small) | 0.780 eV | 0.711 | 0.460 | 1.099 | 1.104 | 1.170 | 172.2 | 6.18 | 3.22 |
+
+### Phase 2: Features and cache
+- [ ] Build molecules from `gdb9.sdf`, matched to PyG entries by `data.name`;
+      check atom order and element match for every molecule
+- [ ] Keep only molecules from the Phase 1 list; stop with an error if any of them
+      fails sanitization
+- [ ] Count hydrogens with `GetTotalNumHs(includeNeighbors=True)`
+- [ ] Atom charges: MMFF94 partial charges from RDKit; add them to node features in
+      place of Gasteiger charges
+- [ ] Non-covalent edges: all atom pairs 3 or more bonds apart, both directions, no
+      distance cutoff, with the features in 3.6
+- [ ] Covalent edges: bond features from the sanitized molecule (see 3.7)
+- [ ] Conjugation edges: conjugated bonds with the cumulene correction in 3.7
+      (empty edge sets must work)
+- [ ] Geometry edges: store distances only
+- [ ] Remove the catch-all `except`; log failures with the molecule name and stop
+- [ ] Remove PySCF path if unused
+- [ ] Build one cache for all molecules; splits select by index
+- [ ] Tests on hand-checked molecules (methane, water, ethanol, butane, benzene, a
+      charged molecule, butadiene, allene): conjugation flags, H counts, H-bond flags, edge sets (1-2 and 1-3 absent, 1-4
+      flagged), charges sum to the molecular charge, empty edge sets work
+- [ ] Report count of constant feature columns on main train; drop those that are
+
+**Done when:** every eligible molecule is processed and the tests pass.
+
+### Phase 3: Model and loss
+- [ ] Radial basis (20–50 functions) computed inside the model: geometry 0–5 Å with
+      a smooth cutoff; non-covalent 0–12 Å, no cutoff
+- [ ] Non-covalent aggregation: compare sum and mean (or distance-weighted) messages
+      on validation, because dense edge sets grow with molecule size
+- [ ] Readout: sum of per-atom contributions for zpve, u0, u298, h298, g298;
+      attention pooling for dipole, homo, lumo, gap, r2
+- [ ] polar and cv: compare both readouts on validation, then fix one
+- [ ] Each head outputs a mean and a variance (softplus plus a small floor)
+- [ ] Loss: Gaussian negative log-likelihood, with a few MSE warm-up epochs;
+      remove learned task weights
+- [ ] `gate_mode: learned | equal`
+- [ ] Use `AttentionalAggregation` in place of `GlobalAttention`
+- [ ] Tests: output shapes, variance positive, atom-order invariance, a batched
+      molecule gives the same result as alone, overfit 32 molecules
+
+**Done when:** tests pass and the small overfit run drives error close to zero.
+
+### Phase 4: Training pipeline
+- [ ] Config files replace hard-coded defaults; `--config` and `--seed` arguments
+- [ ] Seed Python, NumPy and PyTorch
+- [ ] Select the best checkpoint by mean standardised validation MAE
+- [ ] Save last and best checkpoints; `--resume` restores optimiser and scheduler
+- [ ] Never overwrite an existing run folder without an explicit flag
+- [ ] Log per-property validation MAE and NLL each epoch
+- [ ] Debug run on 5,000 molecules
+- [ ] Time one full epoch and record peak GPU memory; set the epoch count
+
+**Done when:** an interrupted run resumes correctly and the time per run is recorded.
+
+### Phase 5: Training runs
+Freeze code and settings first and tag the commit. A later code change that affects
+training means rerunning all compared models.
+
+- [ ] E0, then check it against the gate below
+- [ ] E1–E4
+- [ ] G0
+- [ ] S0
+
+**Gate after E0:** validation u0 MAE well below the atom-count baseline (0.860 eV), and
+no property near its baseline error (Phase 1 table). If it fails, fix
+before spending time on more runs.
+
+### Phase 6: Evaluation and uncertainty (Q1)
+- [ ] Save per-molecule mean and variance for val, cal and test
+- [ ] Ensemble: mean = average of means; variance = average predicted variance
+      + variance of the means
+- [ ] Accuracy: MAE per property in correct units (single runs: mean ± std; ensemble)
+- [ ] Calibration: NLL; coverage at 50, 80, 90, 95%; reliability plots
+- [ ] Sharpness: interval width
+- [ ] Usefulness: rank correlation of uncertainty with absolute error; error against
+      fraction of most-uncertain molecules removed
+- [ ] Conformal: split conformal on score |y − μ| / σ, per property, fitted on cal
+      only; use the ⌈(n+1)(1−α)⌉ / n quantile
+- [ ] Compare: single model vs. ensemble, before vs. after conformal
+- [ ] G0 vs. E0–E4, described as indicative (one run)
+
+**Note for the write-up:** QM9 labels are computed values, so predicted variance mostly
+reflects model limitations, not measurement noise. Coverage is guaranteed on average
+when calibration and test data are exchangeable, not for each molecule.
+
+### Phase 7: Explainability (Q2)
+Same fixed set of test molecules for every method and member (start with 500).
+
+- [ ] Gate weights per property
+- [ ] Occlusion: set one stream's weight to zero, renormalise the rest, measure the
+      change in prediction and in error
+- [ ] Integrated Gradients on node features; check that attributions sum to the
+      prediction change and raise the step count until they do
+- [ ] Agreement: gate ranking vs. occlusion ranking per property
+- [ ] Faithfulness: remove top-ranked atom features vs. random ones
+- [ ] Sanity check: randomise weights; explanations should change
+- [ ] Stability: rank correlation and mean ± std across E0–E4
+- [ ] Atom maps: draw the same molecule the model was given
+- [ ] Optional: exact stream Shapley values (16 combinations)
+
+**Limitations to state:** a switched-off stream is an input the model never trained on;
+Integrated Gradients here covers node features, not edges or geometry; the zero
+baseline is a choice.
+
+### Phase 8: Size shift (Q3), then optional transfer (Q4)
+- [ ] S0 on small_test and large_test: accuracy, calibration, uncertainty ranking
+- [ ] Conformal calibrated on small_cal, tested on both
+- [ ] Gate and occlusion results on both
+
+S0 gives predicted variance only, no ensemble disagreement. State this.
+It also trains on less data than E0, so compare S0 with itself (small vs. large), not
+with the ensemble.
+
+Optional, only after everything above is written up:
+- [ ] T1: fine-tune S0 on large_finetune, stop on large_finetune_val
+- [ ] T2: train from scratch on the same data
+- [ ] Compare S0, T1, T2 on large_test
+- [ ] Coverage with the old calibration vs. recalibrated on large_recal
+- [ ] Keep S0's target transform for T1
+
+### Phase 9: Write-up and release
+- [ ] A script regenerates every figure and table from saved results
+- [ ] Rewrite `README.md`: question, data and splits, method, results, limitations,
+      how to reproduce
+- [ ] Remove old claims ("attention matches physics", 47% to 24% ablation) unless the
+      new tests support them
+- [ ] State that the 3/5 subset makes results not directly comparable with published ones
+- [ ] Update or remove outdated files in `docs/` and references to ignored files
+- [ ] Fresh-clone check of the setup instructions
+- [ ] Confirm every method can be explained without notes
+- [ ] Delete `implementation_plan.md` and commit
+
+**CV line, once the work is done:**
+> Evaluated uncertainty calibration and explanation faithfulness of a multi-stream
+> graph neural network for molecular property prediction (QM9), using deep ensembles
+> and conformal prediction under distribution shift.
+
+Adjust it to match what was actually completed.
+
+## 6. If time runs short
+Cut in this order: transfer (Q4), Shapley, G0, size shift (Q3).
+Minimum complete project: Phases 0–7 and 9.
+
+## 7. Run log
+
+| Run | Date | Commit | Epochs | Hours | Best val metric | Notes |
+|---|---|---|---|---|---|---|
+| | | | | | | |
+
+## 8. Decision log
+
+| Date | Decision | Reason |
+|---|---|---|
+| 2026-11-27 | Random 3/5 subset, 70/10/5/15 split | Shorter runs; conformal needs its own set |
+| 2026-11-27 | Seven main runs, no leave-one-stream-out | Training budget |
+| 2026-11-27 | Manuscript and proposal stay out of the repository | Owner's choice |
+| 2026-11-27 | No non-covalent distance cutoff (was 5 Å) | 5 Å drops 15.5% of eligible pairs |
+| 2026-11-27 | All non-bonded pairs, not only those with N, O or F | Includes all electrostatic and van der Waals pairs |
+| 2026-11-27 | MMFF94 exclusions, charges and parameters | One consistent force field, available in RDKit |
+| 2026-11-27 | Exclude 1,819 molecules instead of repairing them | Keep the project simple |

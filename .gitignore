@@ -1,0 +1,82 @@
+# --- QM9 data, caches and old results (local only) ---
+qm9_data/
+data/cache/
+legacy/
+
+# --- Third-party papers and unpublished write-ups ---
+Papers/
+docs/QE_GNN_Manuscript_Preliminary.docx
+docs/QE_GNN_Research_Proposal.tex
+docs/QE_GNN.pdf
+docs/QE_GNN/
+
+# --- Environments (never commit these) ---
+venv/
+.venv/
+env/
+.conda/
+conda-meta/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.ipynb_checkpoints/
+.coverage
+htmlcov/
+
+# --- Secrets ---
+.env
+.env.*
+!.env.example
+*service-account*.json
+*-key.json
+credentials.json
+
+# --- Data & model artifacts (too large / not source) ---
+data/raw/
+data/processed/
+*.duckdb
+*.db
+*.sqlite
+*.sqlite3
+*.parquet
+*.pt
+*.pth
+*.pkl
+*.joblib
+*.h5
+*.onnx
+
+# --- Logs, dumps and build noise ---
+*.log
+logs/
+flake8*.txt
+pytest*.txt
+build_errors.txt
+runs/
+outputs/
+target/
+dbt_packages/
+
+# --- Archives (never commit a zip of your own project) ---
+*.zip
+*.tar.gz
+
+# --- AI-agent scaffolding (keep local, never publish) ---
+CLAUDE.md
+GEMINI.md
+*_BRIEF.md
+AI_AGENTS.md
+SESSION_STATUS.md
+PROJECT_META_TEMPLATE.txt
+.claude/
+
+# --- Editor / OS ---
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
