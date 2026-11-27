@@ -325,11 +325,11 @@ deterministic, so the two differ from epoch 1).
 | One full epoch (54,168 train, 7,738 val, batch 64) | 43 s |
 | Peak GPU memory (allocated by tensors) | 220 MB |
 | Data loading | Graphs preloaded in memory, no worker processes |
-| Epochs | 150 |
+| Epochs | 100 (first set to 150; see the decision log) |
 | Learning rate | 1e-3: 3-epoch linear warm-up, cosine decay to 1e-6 |
 | Loss | 5 MSE epochs, 5 epochs blending into NLL, then NLL |
 | Gradient clip, batch size | 5.0, 64 |
-| Expected time | About 1.8 h per main-split run, 0.5 h for S0, 11 h for all seven (estimates) |
+| Expected time | About 1.2 h per main-split run, 0.35 h for S0, 7.5 h for all seven (estimates) |
 
 **Speed warning:** during one session the same full epoch took 106 s, with the GPU at
 about 550-630 MHz instead of about 1,935 MHz. The cause was not established; a laptop
@@ -354,7 +354,7 @@ rate 5e-4, clip 5, batch 64, no ramp.
 - Batch 128 had half as many updates in the same number of epochs.
 - The epoch count is a time budget; convergence on the full data has not been
   measured. Check E0's curve.
-- S0 uses the same 150 epochs, so it gets fewer updates than E0.
+- S0 uses the same number of epochs, so it gets fewer updates than E0.
 
 ### Phase 5: Training runs
 Freeze code and settings first and tag the commit. A later code change that affects
@@ -468,3 +468,4 @@ Minimum complete project: Phases 0–7 and 9.
 | 2026-11-27 | Learning rate 1e-3 and a 5-epoch ramp into NLL | Lowest validation MAE of the settings compared |
 | 2026-11-27 | Keep gradient clip 5 and batch size 64 | Clip 100 was inconsistent; batch 128 was worse |
 | 2026-11-27 | 150 epochs for every run | About 11 h in total at 43 s per full epoch |
+| 2026-11-27 | 100 epochs instead of 150, before any Phase 5 run | Limited laptop hardware; the aim is to show the method, not the lowest error. The effect on error was not measured |

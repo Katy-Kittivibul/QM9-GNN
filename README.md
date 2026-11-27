@@ -122,10 +122,10 @@ python training/train.py --config configs/main.yaml --seed 0 --resume   # after 
 | `configs/size.yaml` | seed 0 (`S0`) | Full model on the size-shift split |
 | `configs/debug.yaml` | any | Short run on 5,000 molecules |
 
-- Defaults are in `configs/base.yaml`: 150 epochs, batch size 64, learning rate 1e-3 with warm-up and cosine decay, 5 MSE epochs followed by a 5-epoch ramp into the Gaussian NLL. Override any value with `--set train.epochs=5`.
+- Defaults are in `configs/base.yaml`: 100 epochs, batch size 64, learning rate 1e-3 with warm-up and cosine decay, 5 MSE epochs followed by a 5-epoch ramp into the Gaussian NLL. Override any value with `--set train.epochs=5`.
 - Each run writes `results/<run_name>_seed<seed>/` with `config.yaml`, `log.csv`, `last.pt` and `best.pt` (lowest mean standardised validation MAE). Checkpoints are not committed.
 - An existing run folder is only replaced with `--overwrite`. `--stop-after N` ends a session early.
-- On an RTX 3050 laptop GPU a full main-split epoch took 43 s, which suggests about 1.8 h per run. The same epoch once took 106 s while the machine was running slowly.
+- On an RTX 3050 laptop GPU a full main-split epoch took 43 s, which suggests about 1.2 h per run. The same epoch once took 106 s while the machine was running slowly.
 
 ### 5. Reproduce the Validation Comparisons (optional)
 

@@ -23,7 +23,7 @@ model:
   vdw_clip: null
 
 train:
-  epochs: 150
+  epochs: 100
   batch_size: 64
   lr: 1.0e-3              # peak learning rate
   lr_start_factor: 0.1    # the warm-up starts at lr times this
