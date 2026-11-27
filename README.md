@@ -20,8 +20,8 @@ Most molecular GNNs mix bonded chemistry, $\pi$-conjugation, long-range electros
 | **4. Geometry** | 3D spatial structure | All pairs within $5\text{ \AA}$ (32-dim RBF + cosine cutoff) | Spatial extent ($R^2$), dipole geometry, and steric packing |
 
 For each of the 12 target properties, the **Orbital Fusion Gate** computes per-atom attention weights $\alpha \in \mathbb{R}^{12 \times N \times 4}$ across the four streams, followed by a property-appropriate readout:
-- **Sum readout** (`zpve`, `u0`, `u298`, `h298`, `g298`, `polar`, `cv`) — extensive properties that scale with molecule size, predicted as residuals over a per-element linear energy reference.
-- **Attention pooling** (`dipole`, `homo`, `lumo`, `gap`, `r2`) — intensive or spatially localized properties.
+- **Sum readout** (`zpve`, `u0`, `u298`, `h298`, `g298`, `polar`, `cv`) — per-atom contributions for properties that scale with molecule size. The four total energies (`u0`, `u298`, `h298`, `g298`) are predicted as residuals over a per-element linear energy reference.
+- **Attention pooling** (`dipole`, `homo`, `lumo`, `gap`, `r2`) — one pooled molecule vector per property.
 
 ---
 
@@ -40,8 +40,8 @@ flowchart LR
     Geom --> Gate
 
     Gate --> Norm["LayerNorm"]
-    Norm --> Sum["SumHead<br/>(extensive properties)"]
-    Norm --> Pool["AttentionPool + GraphHead<br/>(intensive properties)"]
+    Norm --> Sum["SumHead<br/>(sum over atoms)"]
+    Norm --> Pool["AttentionPool + GraphHead<br/>(pooled)"]
 
     Sum --> Out["12 Predictions: (mean, variance)"]
     Pool --> Out
@@ -65,11 +65,11 @@ This repository is undergoing a structured rework centered on **trustworthy ML f
 | **1. Splits & Targets** | Deterministic `main` and `size` splits; per-element energy reference + standardization | Done |
 | **2. Features & Cache** | 128,972 sanitized QM9 molecules cached with MMFF94 non-covalent edges & cumulene fix | Done |
 | **3. Model & Loss** | Probabilistic `QEGNN` (613k params), radial bases, Gaussian NLL + MSE warm-up, design comparison | Done |
-| **4. Training Pipeline** | YAML configs, resuming, checkpointing by validation MAE | In Progress |
+| **4. Training Pipeline** | YAML configs, resuming, checkpointing by validation MAE, settings chosen on validation | Done |
 | **5–8. Experiments** | Ensemble (`E0–E4`), equal-gate baseline (`G0`), size-shift (`S0`), conformal & XAI evaluation | Planned |
 
 > [!NOTE]
-> **Legacy scripts:** `training/train.py`, `training/evaluate.py`, `xai/xai_attribution.py`, and `notebooks/visualise_results.py` are from the pre-rework prototype and are scheduled to be updated in Phases 4–7.
+> **Legacy scripts:** `training/evaluate.py`, `xai/xai_attribution.py`, and `notebooks/visualise_results.py` are from the pre-rework prototype and do not run with the new code. They are scheduled to be replaced in Phases 6–7.
 
 ---
 
@@ -77,7 +77,7 @@ This repository is undergoing a structured rework centered on **trustworthy ML f
 
 - **Eligible molecules:** **128,972** of 130,791 QM9 molecules. The remaining 1,819 (1.4%) are excluded because `gdb9.sdf` assigns a carbon atom a total bond order above 4, causing RDKit sanitization to fail.
 - **Main split (`splits/main.json`):** A random 3/5 subset (77,383 molecules, seed `42`) partitioned into **70% train** (54,168) / **10% val** (7,738) / **5% conformal cal** (3,869) / **15% test** (11,608).
-- **Size-shift split (`splits/size.json`):** Trains and calibrates on molecules with $\le 8$ heavy atoms and tests on $9$-heavy-atom molecules (`12,000` test molecules).
+- **Size-shift split (`splits/size.json`):** Trains, validates and calibrates on molecules with $\le 8$ heavy atoms, then tests on both small molecules (3,226) and $9$-heavy-atom molecules (12,000).
 
 > [!IMPORTANT]
 > Because the main split uses a 3/5 subset with a dedicated conformal calibration split, results from this setup are **not directly comparable** to published 110k/10k/10k QM9 benchmark numbers.
@@ -108,10 +108,30 @@ python data/make_splits.py    # generates splits/main.json, size.json, eligibili
 python data/build_cache.py    # builds data/cache/qm9_features.pt (~1.2 GB, ~3 min)
 ```
 
-### 4. Run the Architecture Design Comparison
+### 4. Train
 
 ```bash
-python training/compare_design.py --seeds 0 1
+python training/train.py --config configs/main.yaml --seed 0
+python training/train.py --config configs/main.yaml --seed 0 --resume   # after an interruption
+```
+
+| Config | Runs | What it is |
+|---|---|---|
+| `configs/main.yaml` | seeds 0–4 (`E0–E4`) | Full model on the main split |
+| `configs/gate_equal.yaml` | seed 0 (`G0`) | Equal-weight gate |
+| `configs/size.yaml` | seed 0 (`S0`) | Full model on the size-shift split |
+| `configs/debug.yaml` | any | Short run on 5,000 molecules |
+
+- Defaults are in `configs/base.yaml`: 150 epochs, batch size 64, learning rate 1e-3 with warm-up and cosine decay, 5 MSE epochs followed by a 5-epoch ramp into the Gaussian NLL. Override any value with `--set train.epochs=5`.
+- Each run writes `results/<run_name>_seed<seed>/` with `config.yaml`, `log.csv`, `last.pt` and `best.pt` (lowest mean standardised validation MAE). Checkpoints are not committed.
+- An existing run folder is only replaced with `--overwrite`. `--stop-after N` ends a session early.
+- On an RTX 3050 laptop GPU a full main-split epoch took 43 s, which suggests about 1.8 h per run. The same epoch once took 106 s while the machine was running slowly.
+
+### 5. Reproduce the Validation Comparisons (optional)
+
+```bash
+python training/compare_design.py --seeds 0 1    # aggregation and readout choices
+python training/tune_stability.py --seeds 0 1    # learning rate, clipping, loss ramp, batch size
 ```
 
 ---
@@ -119,7 +139,7 @@ python training/compare_design.py --seeds 0 1
 ## Repository Layout
 
 ```text
-├── configs/                # Run configurations (Phase 4+)
+├── configs/                # base.yaml and one file per run type
 ├── data/
 │   ├── make_splits.py      # Deterministic main & size-shift splits
 │   ├── targets.py          # Per-element energy reference & standardization
@@ -133,9 +153,12 @@ python training/compare_design.py --seeds 0 1
 │   ├── radial.py           # Gaussian radial basis + cosine cutoff
 │   └── readout.py          # SumHead & AttentionalAggregation GraphHead
 ├── training/
-│   ├── losses.py           # Gaussian NLL & MSE warm-up loss
-│   └── compare_design.py   # Validation comparison of aggregation & readout choices
-├── tests/                  # Unit tests (splits, targets, features, dataset, model)
+│   ├── train.py            # Config-driven training with checkpoints and resume
+│   ├── config.py           # YAML configs with inheritance and overrides
+│   ├── losses.py           # Gaussian NLL, MSE warm-up and ramp
+│   ├── compare_design.py   # Validation comparison of aggregation & readout choices
+│   └── tune_stability.py   # Validation comparison of training settings
+├── tests/                  # Unit tests (splits, targets, features, dataset, model, training)
 ├── splits/                 # Committed split index JSONs
 ├── results/                # Saved experiment outputs
 └── docs/                   # Design notes & architecture documentation
@@ -146,5 +169,4 @@ python training/compare_design.py --seeds 0 1
 ## Further Reading
 
 - [`implementation_plan.md`](implementation_plan.md) — detailed phase-by-phase plan, design decisions, and experiment logs
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — design rationale for the four-stream decomposition
-- [`docs/CALCULATION.md`](docs/CALCULATION.md) — mathematical definitions of edge and node features
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/CALCULATION.md`](docs/CALCULATION.md) — notes on the earlier prototype. They are out of date (for example three streams and the old features); the current definitions are in `implementation_plan.md` (sections 3.5–3.7) and the code.
