@@ -1,113 +1,104 @@
-import sys
-import os
+"""Four message-passing streams, a per-property fusion gate and probabilistic heads.
+
+    mean, var, alpha = model(batch)   # [B, 12], [B, 12], [12, N, 4]
+
+`batch` comes from `data.dataset.QM9Graphs`. Means and variances are in model space;
+convert them with `data.targets.TargetTransform`.
+"""
 import torch
 import torch.nn as nn
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
+from data.dataset import ENERGY_COLUMNS
+from data.features import (CONJ_FEATURES, COV_FEATURES, ELEMENT_SYMBOLS, GEOMETRY_CUTOFF,
+                           NODE_FEATURES)
+from data.targets import PROP_NAMES
 from model.gineconv_stream import GINEConvStream
 from model.orbital_fusion_gate import OrbitalFusionGate
-from model.global_attention_pool import GlobalAttentionPooling
-from model.multitask_heads import MultiTaskHeads
+from model.radial import GaussianBasis, cosine_cutoff
+from model.readout import AttentionPool, GraphHead, SumHead
+
+STREAM_NAMES = ['covalent', 'conjugation', 'noncovalent', 'geometry']
+NCOV_RANGE = 13.0  # angstrom; the largest cached non-covalent pair is 12.04
+# [elec, vdw, h_bond, is_14] plus both element one-hots, as served by QM9Graphs
+NCOV_FEATURES = 4 + 2 * len(ELEMENT_SYMBOLS)
+VDW_COLUMN = ENERGY_COLUMNS[1]
+
+SUM_PROPERTIES = ['zpve', 'u0', 'u298', 'h298', 'g298']
+ATTENTION_PROPERTIES = ['dipole', 'homo', 'lumo', 'gap', 'r2']
+READOUTS = ('sum', 'attention')
 
 
 class QEGNN(nn.Module):
-    def __init__(self, hidden_dim=64, num_layers=3, dropout=0.0, activation='relu', n_tasks=12):
+    def __init__(self, hidden_dim=128, num_layers=3, dropout=0.0, activation='relu',
+                 gate_mode='learned', ncov_aggr='sum', polar_readout='sum', cv_readout='sum',
+                 geom_basis=32, ncov_basis=48, vdw_clip=None):
+        """vdw_clip: optional bound, in training-set standard deviations, on the scaled
+        van der Waals edge feature."""
         super().__init__()
-        self.n_tasks = n_tasks
-        self.stream_cov  = GINEConvStream(hidden_dim, edge_feat_dim=11, num_layers=num_layers,
-                                          dropout=dropout, activation=activation)
-        self.stream_conj = GINEConvStream(hidden_dim, edge_feat_dim=4,  num_layers=num_layers,
-                                          dropout=dropout, activation=activation)
-        self.stream_ncov = GINEConvStream(hidden_dim, edge_feat_dim=5,  num_layers=num_layers,
-                                          dropout=dropout, activation=activation)
-        self.stream_geom = GINEConvStream(hidden_dim, edge_feat_dim=5,  num_layers=num_layers,
-                                          dropout=dropout, activation=activation)
-        self.fusion = OrbitalFusionGate(hidden_dim, n_streams=4, n_tasks=n_tasks)
-        self.pool   = GlobalAttentionPooling(hidden_dim)
-        self.heads  = MultiTaskHeads(hidden_dim, n_tasks=n_tasks)
-        self.norm   = nn.LayerNorm(hidden_dim)
+        if ncov_aggr not in ('sum', 'mean'):
+            raise ValueError(f"ncov_aggr must be 'sum' or 'mean', not {ncov_aggr!r}")
+        self.readouts = {name: 'sum' for name in SUM_PROPERTIES}
+        self.readouts.update({name: 'attention' for name in ATTENTION_PROPERTIES})
+        self.readouts.update({'polar': polar_readout, 'cv': cv_readout})
+        if not set(self.readouts.values()) <= set(READOUTS):
+            raise ValueError(f'readouts must be one of {READOUTS}')
+        self.vdw_clip = vdw_clip
+
+        self.geom_basis = GaussianBasis(GEOMETRY_CUTOFF, geom_basis)
+        self.ncov_basis = GaussianBasis(NCOV_RANGE, ncov_basis)
+
+        def stream(edge_dim, aggr='sum'):
+            return GINEConvStream(len(NODE_FEATURES), hidden_dim, edge_dim, num_layers,
+                                  dropout, activation, aggr)
+
+        self.stream_cov = stream(len(COV_FEATURES))
+        self.stream_conj = stream(len(CONJ_FEATURES))
+        self.stream_ncov = stream(NCOV_FEATURES + ncov_basis, ncov_aggr)
+        self.stream_geom = stream(geom_basis)
+
+        self.fusion = OrbitalFusionGate(hidden_dim, len(STREAM_NAMES), len(PROP_NAMES),
+                                        gate_mode)
+        self.norm = nn.LayerNorm(hidden_dim)
+        self.pool = AttentionPool(hidden_dim)
+        self.heads = nn.ModuleDict({
+            name: SumHead(hidden_dim) if self.readouts[name] == 'sum' else GraphHead(hidden_dim)
+            for name in PROP_NAMES
+        })
+
+    def encode(self, data):
+        """Per-atom representation of each stream, in STREAM_NAMES order."""
+        ncov_attr = data.edge_attr_ncov
+        if self.vdw_clip is not None:
+            ncov_attr = ncov_attr.clone()
+            ncov_attr[:, VDW_COLUMN] = ncov_attr[:, VDW_COLUMN].clamp(-self.vdw_clip,
+                                                                      self.vdw_clip)
+        ncov_attr = torch.cat([ncov_attr, self.ncov_basis(data.dist_ncov)], dim=-1)
+        return [
+            self.stream_cov(data.x, data.edge_index, data.edge_attr),
+            self.stream_conj(data.x, data.edge_index_conj, data.edge_attr_conj),
+            self.stream_ncov(data.x, data.edge_index_ncov, ncov_attr),
+            self.stream_geom(data.x, data.edge_index_geom, self.geom_basis(data.dist_geom),
+                             cosine_cutoff(data.dist_geom, GEOMETRY_CUTOFF)),
+        ]
 
     def forward(self, data):
-        h_cov  = self.stream_cov(data.x, data.edge_index, data.edge_attr)
-        h_conj = self.stream_conj(data.x, data.edge_index, data.edge_attr_conj)
-        h_ncov = self.stream_ncov(data.x, data.edge_index_ncov, data.edge_attr_ncov)
-        h_geom = self.stream_geom(data.x, data.edge_index_geom, data.edge_attr_geom)
+        streams = self.encode(data)
+        batch, size = data.batch, None
+        if batch is None:  # a single graph that was not batched
+            batch, size = data.x.new_zeros(len(data.x), dtype=torch.long), 1
+        else:
+            size = data.num_graphs
 
-        preds_list  = []
-        alphas_list = []
+        means, variances, alphas = [], [], []
+        for task_idx, name in enumerate(PROP_NAMES):
+            fused, alpha = self.fusion(streams, task_idx)
+            fused = self.norm(fused)
+            if self.readouts[name] == 'sum':
+                mean, var = self.heads[name](fused, batch, size)
+            else:
+                mean, var = self.heads[name](self.pool(fused, batch, dim_size=size))
+            means.append(mean)
+            variances.append(var)
+            alphas.append(alpha)
 
-        for task_idx in range(self.n_tasks):
-            h_fused, alpha = self.fusion(h_cov, h_conj, h_ncov, h_geom, task_idx)
-            h_fused = self.norm(h_fused)
-            h_graph = self.pool(h_fused, data.batch)
-            pred = self.heads.heads[task_idx](h_graph)   # [B, 1]
-            preds_list.append(pred)
-            alphas_list.append(alpha)
-
-        preds  = torch.cat(preds_list, dim=-1)           # [B, 12]
-        alphas = torch.stack(alphas_list, dim=0)          # [12, N, 4]
-
-        return preds, alphas
-
-    def forward_with_x(self, data, x_override, task_idx):
-        """Forward pass for a single task using x_override. Used by manual IG."""
-        h_cov  = self.stream_cov(x_override, data.edge_index, data.edge_attr)
-        h_conj = self.stream_conj(x_override, data.edge_index, data.edge_attr_conj)
-        h_ncov = self.stream_ncov(x_override, data.edge_index_ncov, data.edge_attr_ncov)
-        h_geom = self.stream_geom(x_override, data.edge_index_geom, data.edge_attr_geom)
-
-        h_fused, alpha = self.fusion(h_cov, h_conj, h_ncov, h_geom, task_idx)
-        h_fused = self.norm(h_fused)
-        h_graph = self.pool(h_fused, data.batch)
-        pred    = self.heads.heads[task_idx](h_graph)     # [B, 1]
-
-        return pred, alpha
-
-
-if __name__ == '__main__':
-    from torch_geometric.datasets import QM9
-    from torch_geometric.data import Batch
-
-    from data.dataset_loader import _mol_from_pyg_data, _augment_data
-    from data.edge_features_conjugation import compute_edge_attr_conj
-    from data.edge_features_noncovalent import compute_edge_attr_ncov
-    from data.edge_features_geometry import compute_edge_features_geometry
-
-    root = sys.argv[1] if len(sys.argv) > 1 else './qm9_data'
-    dataset = QM9(root=root)
-
-    samples = []
-    collected = 0
-    for i in range(len(dataset)):
-        raw = dataset[i]
-        mol = _mol_from_pyg_data(raw)
-        if mol is None:
-            continue
-
-        data = _augment_data(raw)
-        data.edge_attr_conj = compute_edge_attr_conj(data, mol)
-        edge_index_ncov, edge_attr_ncov = compute_edge_attr_ncov(data, mol)
-        data.edge_index_ncov = edge_index_ncov
-        data.edge_attr_ncov  = edge_attr_ncov
-        edge_index_geom, edge_attr_geom = compute_edge_features_geometry(data)
-        data.edge_index_geom = edge_index_geom
-        data.edge_attr_geom  = edge_attr_geom
-
-        samples.append(data)
-        collected += 1
-        if collected == 2:
-            break
-
-    batch = Batch.from_data_list(samples)
-
-    model = QEGNN(hidden_dim=64, num_layers=3)
-    model.eval()
-    with torch.no_grad():
-        preds, alphas = model(batch)
-
-    print(f"preds shape:   {tuple(preds.shape)}")
-    print(f"alphas shape:  {tuple(alphas.shape)}")
-    assert preds.shape[1] == 12,                               f"expected preds [:, 12], got {tuple(preds.shape)}"
-    assert alphas.shape == (12, batch.x.shape[0], 4),          f"expected alphas [12, N, 4], got {tuple(alphas.shape)}"
-    print("smoke test passed.")
+        return torch.stack(means, dim=-1), torch.stack(variances, dim=-1), torch.stack(alphas)

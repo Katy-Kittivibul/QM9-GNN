@@ -250,24 +250,58 @@ Files: `data/features.py`, `data/build_cache.py`, `data/dataset.py`.
 Geometry edges no longer need `torch-cluster`.
 
 ### Phase 3: Model and loss
-- [ ] Radial basis (20–50 functions) computed inside the model: geometry 0–5 Å with
+- [x] Radial basis (20–50 functions) computed inside the model: geometry 0–5 Å with
       a smooth cutoff; non-covalent 0–13 Å (largest cached pair 12.04 Å), no cutoff
-- [ ] Check the scaled van der Waals term: its largest value is about 26 standard
+- [x] Check the scaled van der Waals term: its largest value is about 26 standard
       deviations; clip if training is unstable
-- [ ] Non-covalent aggregation: compare sum and mean (or distance-weighted) messages
+- [x] Non-covalent aggregation: compare sum and mean (or distance-weighted) messages
       on validation, because dense edge sets grow with molecule size
-- [ ] Readout: sum of per-atom contributions for zpve, u0, u298, h298, g298;
+- [x] Readout: sum of per-atom contributions for zpve, u0, u298, h298, g298;
       attention pooling for dipole, homo, lumo, gap, r2
-- [ ] polar and cv: compare both readouts on validation, then fix one
-- [ ] Each head outputs a mean and a variance (softplus plus a small floor)
-- [ ] Loss: Gaussian negative log-likelihood, with a few MSE warm-up epochs;
+- [x] polar and cv: compare both readouts on validation, then fix one
+- [x] Each head outputs a mean and a variance (softplus plus a small floor)
+- [x] Loss: Gaussian negative log-likelihood, with a few MSE warm-up epochs;
       remove learned task weights
-- [ ] `gate_mode: learned | equal`
-- [ ] Use `AttentionalAggregation` in place of `GlobalAttention`
-- [ ] Tests: output shapes, variance positive, atom-order invariance, a batched
+- [x] `gate_mode: learned | equal`
+- [x] Use `AttentionalAggregation` in place of `GlobalAttention`
+- [x] Tests: output shapes, variance positive, atom-order invariance, a batched
       molecule gives the same result as alone, overfit 32 molecules
 
 **Done when:** tests pass and the small overfit run drives error close to zero.
+
+**Result (2026-11-27):** 51 tests pass. The full-size model (613,149 parameters),
+overfitting 32 molecules with MSE and then NLL, reaches a largest standardised MAE of
+0.0007 (u0 0.0005 eV).
+
+| Setting | Value |
+|---|---|
+| Radial basis functions | geometry 32 (0–5 Å, cosine cutoff on messages), non-covalent 48 (0–13 Å) |
+| Non-covalent aggregation | sum |
+| polar and cv readout | sum |
+| Sum-readout variance | Sum of per-atom variances |
+| van der Waals clipping | Off (scaled maximum 26.1; about 0.05% of edges above 10) |
+
+Comparison on main validation (`training/compare_design.py`, files in
+`results/design_comparison/`): 10,000 training molecules, 30 epochs (5 MSE warm-up),
+seeds 0 and 1, one-cycle learning rate up to 1e-3, gradient clip 5. Standardised MAE,
+mean of both seeds. These runs are short, so the choices are indicative.
+
+| Variant | Mean of 12 | polar | cv |
+|---|---|---|---|
+| sum aggregation, sum readout for polar and cv | 0.1158 | 0.0604 | 0.0430 |
+| mean aggregation | 0.1259 | 0.0754 | 0.0606 |
+| attention readout for polar and cv | 0.1168 | 0.0589 | 0.0445 |
+
+- Sum aggregation beat mean on all 12 properties (average over seeds).
+- cv: sum was lower in both seeds. polar: attention was lower in both seeds, but only
+  by 2.5%, which is within the variation seen on properties whose readout did not
+  change. Sum is kept because polarisability grows with molecule size.
+- No run produced a non-finite gradient. The loss was noisy after the switch to NLL,
+  and no run tested whether clipping the van der Waals term changes this.
+
+**Carry into Phase 4:** the median gradient norm was about 6–9 in the warm-up and
+20–230 in the NLL epochs, so a clip of 5 rescaled most steps. Revisit the clip value
+and the switch to NLL.
 
 ### Phase 4: Training pipeline
 - [ ] Config files replace hard-coded defaults; `--config` and `--seed` arguments
@@ -388,3 +422,6 @@ Minimum complete project: Phases 0–7 and 9.
 | 2026-11-27 | All non-bonded pairs, not only those with N, O or F | Includes all electrostatic and van der Waals pairs |
 | 2026-11-27 | MMFF94 exclusions, charges and parameters | One consistent force field, available in RDKit |
 | 2026-11-27 | Exclude 1,819 molecules instead of repairing them | Keep the project simple |
+| 2026-11-27 | Non-covalent messages are summed | Lower validation MAE than mean on all 12 properties |
+| 2026-11-27 | Sum readout for polar and cv | cv lower on validation; polar a near tie and size-dependent |
+| 2026-11-27 | Sum-readout variance is the sum of per-atom variances | Grows with size, like the mean; assumes independent atom errors |
