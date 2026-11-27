@@ -1,0 +1,7 @@
+# Short run on 5,000 training molecules to check the pipeline.
+inherit: base.yaml
+run_name: debug
+data:
+  train_subset: 5000
+train:
+  epochs: 20

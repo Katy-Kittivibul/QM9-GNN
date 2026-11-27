@@ -1,0 +1,5 @@
+# G0: equal-weight gate on the main split.
+inherit: main.yaml
+run_name: gate_equal
+model:
+  gate_mode: equal

@@ -1,0 +1,7 @@
+# S0: full model trained on molecules with at most 8 heavy atoms.
+inherit: base.yaml
+run_name: size
+data:
+  split: size
+  train_set: small_train
+  val_set: small_val

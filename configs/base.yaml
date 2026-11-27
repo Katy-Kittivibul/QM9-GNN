@@ -1,0 +1,36 @@
+# Shared settings. Run files set `inherit: base.yaml` and override only what differs.
+# Any value can also be overridden on the command line: --set train.epochs=5
+run_name: base            # the run folder is results/<run_name>_seed<seed>
+
+data:
+  split: main             # file in splits/
+  train_set: train
+  val_set: val
+  train_subset: null      # a number takes that many molecules at random (debugging)
+  val_subset: null
+
+model:
+  hidden_dim: 128
+  num_layers: 3
+  dropout: 0.0
+  activation: relu
+  gate_mode: learned      # learned | equal
+  ncov_aggr: sum          # sum | mean
+  polar_readout: sum      # sum | attention
+  cv_readout: sum         # sum | attention
+  geom_basis: 32
+  ncov_basis: 48
+  vdw_clip: null
+
+train:
+  epochs: 50
+  batch_size: 64
+  lr: 5.0e-4              # peak learning rate
+  lr_start_factor: 0.1    # the warm-up starts at lr times this
+  lr_warmup_epochs: 3
+  lr_end: 1.0e-6          # reached by cosine decay in the last epoch
+  weight_decay: 1.0e-5
+  clip_norm: 5.0          # gradient norm limit
+  mse_warmup_epochs: 5    # epochs of pure MSE
+  nll_ramp_epochs: 0      # epochs blending MSE into the likelihood after the warm-up
+  eval_batch_size: 256
