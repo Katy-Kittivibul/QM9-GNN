@@ -1,149 +1,150 @@
 # QE-GNN — Quantum Edge Graph Neural Network
 
-A multi-task graph neural network that predicts 12 quantum-chemical properties on the
-QM9 dataset by encoding electron interactions as **four physically distinct edge
-streams** — covalent, conjugation, non-covalent and geometric — fused by a
-property-conditioned attention gate.
+> **Can a Graph Neural Network learn *which physics* matters for each quantum property — and know when it's unsure?**
 
-The point of the architecture is interpretability by construction. Instead of training a
-black box and attaching a post-hoc explainer, each stream carries a different kind of
-physics, and the fusion gate's attention weights say directly which physics the model
-leaned on for which property. Those weights turn out to match chemical intuition without
-ever being supervised to.
+**QE-GNN** is a multi-task, probabilistic Graph Neural Network for predicting **12 quantum-chemical properties** on the **QM9** dataset. Instead of feeding a single undifferentiated molecular graph into a black-box encoder, QE-GNN splits atomic interactions into **four physically distinct edge streams** and fuses them through a **property-conditioned attention gate** (`OrbitalFusionGate`).
+
+Each prediction head outputs both a **mean ($\mu$)** and a **variance ($\sigma^2$)**, laying the groundwork for calibrated uncertainty quantification and faithful, testable explanations.
 
 ---
 
-## Status and honest caveats
+## Core Idea: Four Streams of Molecular Physics
 
-Read these before reading any number below.
+Most molecular GNNs mix bonded chemistry, $\pi$-conjugation, long-range electrostatics, and 3D geometry into a single message-passing graph. QE-GNN separates them into four specialized `GINEConv` streams:
 
-1. **The train/val/test split is non-standard.** `data/dataset_loader.py` uses a fixed
-   110k / 10k / remainder split rather than the conventional random 70/10/20. The results
-   are internally consistent (all runs use the same split) but they are **not directly
-   comparable to published QM9 baselines**, and should not be quoted as if they were.
-   Fixing this is the first item in `docs/SESSION_STATUS.md`.
-2. **No test suite.** There are no unit tests in this repository.
-3. **No pinned environment.** There is no `requirements.txt` or `environment.yml` yet, so
-   an exact reproduction is not currently possible from this repo alone.
-4. This is a paused research project, not a finished piece of work.
-
----
-
-## Data exclusions (current rework)
-
-The reworked version uses only molecules whose carbon atoms have a total bond order of
-at most four: 128,972 of the 130,791 molecules. The other 1,819 (1.4%) are excluded
-because the bond table in `gdb9.sdf` gives a carbon more than four bonds, which RDKit
-rejects. The one case inspected is a strained cage where the extra bond looks like a
-bond-assignment artifact; the others were not inspected geometrically. Conclusions do
-not cover the excluded molecules.
-
-The results below come from the earlier version, which did not apply this exclusion.
-
----
-
-## Results
-
-Best run: 4 streams, 50 epochs, `hidden_dim=128`, `batch_size=64`, single consumer GPU.
-Relative error on the held-out set:
-
-| Property | Relative error |
-|---|---|
-| zpve (zero-point vibrational energy) | **2%** |
-| u0–g298 (internal / free energies) | **4%** |
-| r² (electronic spatial extent) | **5%** |
-| lumo | **8%** |
-| homo | **18%** |
-| dipole moment | **24%** |
-
-Ablation: moving from 3 streams to 4 (adding the geometry stream) cut dipole error from
-**47% → 24%**. See `results/ablation_chart.png`.
-
-### The interesting result: attention matched the physics
-
-The fusion gate's per-property attention weights (`alpha`) were never supervised. They
-still landed where a chemist would put them:
-
-| Property | Dominant stream | Weight | Physically correct? |
+| Stream | What It Captures | Edges / Features | Physical Intuition |
 |---|---|---|---|
-| dipole moment | geometry | 0.358 | Yes — dipole is a spatial charge-separation property |
-| r² | geometry | 0.313 | Yes |
-| u0–g298 | non-covalent | 0.473 | Yes — thermodynamic energies track dispersion/electrostatics |
-| homo / lumo / gap | conjugation (2nd strongest) | — | Yes — frontier orbitals live on the π system |
+| **1. Covalent** | Chemical bonds | Bonded pairs (9 features) | Bond order, aromaticity, ring membership, conjugation |
+| **2. Conjugation** | $\pi$-electron delocalization | Conjugated bonds (5 features) | Frontier orbitals (HOMO/LUMO/gap) live on conjugated $\pi$-systems *(includes a cumulene correction so perpendicular allene $\pi$-bonds aren't falsely linked)* |
+| **3. Non-Covalent** | Through-space forces | All pairs $\ge 3$ bonds apart (14 features + 48-dim RBF) | MMFF94 electrostatics ($1\text{-}4$ scaled by $0.75$), buffered 14-7 van der Waals, and H-bond candidates |
+| **4. Geometry** | 3D spatial structure | All pairs within $5\text{ \AA}$ (32-dim RBF + cosine cutoff) | Spatial extent ($R^2$), dipole geometry, and steric packing |
 
-This is the part of the project worth talking about: the model recovered known chemistry
-from the data, which is weak evidence that the stream decomposition is capturing
-something real rather than just adding parameters.
-
-Figures: `results/alpha_heatmap.png`, `results/atom_alpha_aromatic.png`,
-`results/ig_bars.png`, `results/mae_per_property.png`, `results/training_curves.png`.
+For each of the 12 target properties, the **Orbital Fusion Gate** computes per-atom attention weights $\alpha \in \mathbb{R}^{12 \times N \times 4}$ across the four streams, followed by a property-appropriate readout:
+- **Sum readout** (`zpve`, `u0`, `u298`, `h298`, `g298`, `polar`, `cv`) — extensive properties that scale with molecule size, predicted as residuals over a per-element linear energy reference.
+- **Attention pooling** (`dipole`, `homo`, `lumo`, `gap`, `r2`) — intensive or spatially localized properties.
 
 ---
 
 ## Architecture
 
-```
-QM9 molecule (RDKit)
-    |
-    +-- covalent edges      (GINEConv x3, edge_dim=11)   bond order, ring, aromaticity...
-    +-- conjugation edges   (GINEConv x3, edge_dim=4)    pi-system connectivity
-    +-- non-covalent edges  (GINEConv x3)                distance-cutoff contacts
-    +-- geometry edges      (GINEConv x3)                3D spatial relations
-                    |
-        OrbitalFusionGate  -- property-conditioned softmax -> alpha [N, 4]
-                    |
-        GlobalAttentionPool
-                    |
-        MultitaskHeads -> 12 property predictions
-```
+```mermaid
+flowchart LR
+    Mol["QM9 Molecule<br/>(20 node features + 3D coords)"] --> Cov["Covalent Stream<br/>(GINEConv x3)"]
+    Mol --> Conj["Conjugation Stream<br/>(GINEConv x3)"]
+    Mol --> Ncov["Non-Covalent Stream<br/>(MMFF94 + 48 RBF, GINEConv x3)"]
+    Mol --> Geom["Geometry Stream<br/>(0-5 A, 32 RBF, GINEConv x3)"]
 
-| Module | File |
-|---|---|
-| Per-stream message passing | `model/gineconv_stream.py` |
-| Property-conditioned fusion gate | `model/orbital_fusion_gate.py` |
-| Graph-level readout | `model/global_attention_pool.py` |
-| 12 property heads | `model/multitask_heads.py` |
-| Assembled model | `model/qe_gnn.py` |
-| Edge-stream construction | `data/edge_features_{conjugation,noncovalent,geometry}.py` |
-| Training loop | `training/train.py` |
-| Kendall multi-task uncertainty loss | `training/uncertainty_loss.py` |
-| Per-property MAE in original units | `training/evaluate.py` |
-| Attention + integrated gradients | `xai/xai_attribution.py` |
-| Figure generation | `notebooks/visualise_results.py` |
+    Cov --> Gate["OrbitalFusionGate<br/>(per-property attention alpha)"]
+    Conj --> Gate
+    Ncov --> Gate
+    Geom --> Gate
 
-Multi-task balancing uses Kendall-style learned uncertainty weighting, so the 12 heads
-do not need hand-tuned loss coefficients.
+    Gate --> Norm["LayerNorm"]
+    Norm --> Sum["SumHead<br/>(extensive properties)"]
+    Norm --> Pool["AttentionPool + GraphHead<br/>(intensive properties)"]
+
+    Sum --> Out["12 Predictions: (mean, variance)"]
+    Pool --> Out
+```
 
 ---
 
-## Data
+## Research Goals & Project Status
 
-QM9 (~130k small organic molecules) via `torch_geometric.datasets.QM9`, with RDKit-derived
-edge features. Raw and processed tensors are large (~2.4 GB of precomputed edge caches)
-and are not committed.
+This repository is undergoing a structured rework centered on **trustworthy ML for molecules**:
+
+1. **Calibrated Uncertainty:** Are predicted variances useful and well-calibrated (NLL, coverage, selective prediction, and split conformal calibration)?
+2. **Faithful Explanations:** Do the fusion gate's stream weights agree with occlusion tests, Integrated Gradients, randomization sanity checks, and multi-seed stability?
+3. **Size-Shift Robustness:** What breaks when a model trained on small molecules ($\le 8$ heavy atoms) is evaluated on larger ones ($9$ heavy atoms)?
+
+### Current Progress
+
+| Phase | Scope | Status |
+|---|---|---|
+| **0. Setup** | Reproducible `environment.yml`, clean repo layout, legacy archive | Done |
+| **1. Splits & Targets** | Deterministic `main` and `size` splits; per-element energy reference + standardization | Done |
+| **2. Features & Cache** | 128,972 sanitized QM9 molecules cached with MMFF94 non-covalent edges & cumulene fix | Done |
+| **3. Model & Loss** | Probabilistic `QEGNN` (613k params), radial bases, Gaussian NLL + MSE warm-up, design comparison | Done |
+| **4. Training Pipeline** | YAML configs, resuming, checkpointing by validation MAE | In Progress |
+| **5–8. Experiments** | Ensemble (`E0–E4`), equal-gate baseline (`G0`), size-shift (`S0`), conformal & XAI evaluation | Planned |
+
+> [!NOTE]
+> **Legacy scripts:** `training/train.py`, `training/evaluate.py`, `xai/xai_attribution.py`, and `notebooks/visualise_results.py` are from the pre-rework prototype and are scheduled to be updated in Phases 4–7.
+
+---
+
+## Dataset & Splits
+
+- **Eligible molecules:** **128,972** of 130,791 QM9 molecules. The remaining 1,819 (1.4%) are excluded because `gdb9.sdf` assigns a carbon atom a total bond order above 4, causing RDKit sanitization to fail.
+- **Main split (`splits/main.json`):** A random 3/5 subset (77,383 molecules, seed `42`) partitioned into **70% train** (54,168) / **10% val** (7,738) / **5% conformal cal** (3,869) / **15% test** (11,608).
+- **Size-shift split (`splits/size.json`):** Trains and calibrates on molecules with $\le 8$ heavy atoms and tests on $9$-heavy-atom molecules (`12,000` test molecules).
+
+> [!IMPORTANT]
+> Because the main split uses a 3/5 subset with a dedicated conformal calibration split, results from this setup are **not directly comparable** to published 110k/10k/10k QM9 benchmark numbers.
+
+---
+
+## Quickstart
+
+### 1. Environment Setup
 
 ```bash
-python data/precompute_edges.py   # builds the per-stream edge caches
+conda env create -f environment.yml
+conda activate qe_gnn
 ```
 
----
+*(Built for Python 3.11, PyTorch 2.11 + CUDA 12.8, PyTorch Geometric 2.7, and RDKit 2026.03.1. On Windows, always import `torch` before `numpy` or `rdkit`.)*
 
-## Running it
+### 2. Run the Test Suite
 
 ```bash
-python training/train.py       # trains the 4-stream model
-python training/evaluate.py    # per-property MAE in original units
-python xai/xai_attribution.py  # alpha weights + integrated gradients
-python notebooks/visualise_results.py   # regenerates figures into results/
+python -m unittest discover -s tests
 ```
 
-Configuration currently lives as function defaults rather than a config file — that, the
-split fix, pinned dependencies and a test suite are the outstanding engineering work.
+### 3. Build Splits & Feature Cache
+
+```bash
+python data/make_splits.py    # generates splits/main.json, size.json, eligibility.json
+python data/build_cache.py    # builds data/cache/qm9_features.pt (~1.2 GB, ~3 min)
+```
+
+### 4. Run the Architecture Design Comparison
+
+```bash
+python training/compare_design.py --seeds 0 1
+```
 
 ---
 
-## Further reading
+## Repository Layout
 
-- `docs/ARCHITECTURE.md` — design rationale for the stream decomposition
-- `docs/CALCULATION.md` — how each edge feature is computed
-- `docs/QE_GNN.pdf` and `docs/QE_GNN_Research_Proposal.tex` — the write-up
+```text
+├── configs/                # Run configurations (Phase 4+)
+├── data/
+│   ├── make_splits.py      # Deterministic main & size-shift splits
+│   ├── targets.py          # Per-element energy reference & standardization
+│   ├── features.py         # Node + 4-stream edge feature extraction (MMFF94, cumulene fix)
+│   ├── build_cache.py      # Builds unified molecular graph cache
+│   └── dataset.py          # PyG Dataset wrapper & split loader
+├── model/
+│   ├── qe_gnn.py           # Main 4-stream probabilistic QEGNN model
+│   ├── gineconv_stream.py  # 3-layer GINEConv message-passing stream
+│   ├── orbital_fusion_gate.py # Property-conditioned stream attention gate
+│   ├── radial.py           # Gaussian radial basis + cosine cutoff
+│   └── readout.py          # SumHead & AttentionalAggregation GraphHead
+├── training/
+│   ├── losses.py           # Gaussian NLL & MSE warm-up loss
+│   └── compare_design.py   # Validation comparison of aggregation & readout choices
+├── tests/                  # Unit tests (splits, targets, features, dataset, model)
+├── splits/                 # Committed split index JSONs
+├── results/                # Saved experiment outputs
+└── docs/                   # Design notes & architecture documentation
+```
+
+---
+
+## Further Reading
+
+- [`implementation_plan.md`](implementation_plan.md) — detailed phase-by-phase plan, design decisions, and experiment logs
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — design rationale for the four-stream decomposition
+- [`docs/CALCULATION.md`](docs/CALCULATION.md) — mathematical definitions of edge and node features
