@@ -19,13 +19,19 @@ from data.dataset import load_cache  # noqa: E402
 from training.config import load_config  # noqa: E402
 from training.train import RESULTS_DIR, train  # noqa: E402
 
-SHARED = ['data.train_subset=10000', 'train.epochs=30']
+# the baseline is written out, so that later changes to configs/base.yaml do not move it
+SHARED = ['data.train_subset=10000', 'train.epochs=30', 'train.lr=5.0e-4',
+          'train.clip_norm=5.0', 'train.batch_size=64', 'train.nll_ramp_epochs=0']
 VARIANTS = {
     'base': [],
     'clip100': ['train.clip_norm=100.0'],
     'ramp5': ['train.nll_ramp_epochs=5'],
     'lr1e-3': ['train.lr=1.0e-3'],
     'batch128': ['train.batch_size=128'],
+    # added after the one-setting runs: the two changes that helped, together, and a
+    # higher rate because the best one tested was the highest
+    'lr1e-3_ramp5': ['train.lr=1.0e-3', 'train.nll_ramp_epochs=5'],
+    'lr2e-3_ramp5': ['train.lr=2.0e-3', 'train.nll_ramp_epochs=5'],
 }
 
 

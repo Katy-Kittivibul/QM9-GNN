@@ -90,8 +90,7 @@ never evaluate a model from one split on the sets of the other.
 | T1 (optional) | S0 fine-tuned | large_finetune | 0 | Recovery |
 | T2 (optional) | From scratch | large_finetune | 0 | Comparison for T1 |
 
-Seven main runs. The earlier estimate of 3–4 h per run is unmeasured for the new data
-size; replace it with the Phase 4 timing.
+Seven main runs. Time per run is estimated from the Phase 4 timing.
 
 ### 3.5 Distance ranges
 
@@ -304,17 +303,58 @@ mean of both seeds. These runs are short, so the choices are indicative.
 and the switch to NLL.
 
 ### Phase 4: Training pipeline
-- [ ] Config files replace hard-coded defaults; `--config` and `--seed` arguments
-- [ ] Seed Python, NumPy and PyTorch
-- [ ] Select the best checkpoint by mean standardised validation MAE
-- [ ] Save last and best checkpoints; `--resume` restores optimiser and scheduler
-- [ ] Never overwrite an existing run folder without an explicit flag
-- [ ] Log per-property validation MAE and NLL each epoch
-- [ ] Debug run on 5,000 molecules
-- [ ] Speed up data loading if needed: about 58 s per epoch estimated with no workers
-- [ ] Time one full epoch and record peak GPU memory; set the epoch count
+- [x] Config files replace hard-coded defaults; `--config` and `--seed` arguments
+- [x] Seed Python, NumPy and PyTorch
+- [x] Select the best checkpoint by mean standardised validation MAE
+- [x] Save last and best checkpoints; `--resume` restores optimiser and scheduler
+- [x] Never overwrite an existing run folder without an explicit flag
+- [x] Log per-property validation MAE and NLL each epoch
+- [x] Debug run on 5,000 molecules
+- [x] Speed up data loading if needed: about 58 s per epoch estimated with no workers
+- [x] Time one full epoch and record peak GPU memory; set the epoch count
 
 **Done when:** an interrupted run resumes correctly and the time per run is recorded.
+
+**Result (2026-11-27):** 63 tests pass. On CPU a resumed run equals an uninterrupted
+one exactly. A 5,000-molecule GPU run stopped at epoch 8 and resumed ended at a
+validation MAE of 0.1746, against 0.1753 uninterrupted (GPU sums are not
+deterministic, so the two differ from epoch 1).
+
+| Item | Value |
+|---|---|
+| One full epoch (54,168 train, 7,738 val, batch 64) | 43 s |
+| Peak GPU memory (allocated by tensors) | 220 MB |
+| Data loading | Graphs preloaded in memory, no worker processes |
+| Epochs | 150 |
+| Learning rate | 1e-3: 3-epoch linear warm-up, cosine decay to 1e-6 |
+| Loss | 5 MSE epochs, 5 epochs blending into NLL, then NLL |
+| Gradient clip, batch size | 5.0, 64 |
+| Expected time | About 1.8 h per main-split run, 0.5 h for S0, 11 h for all seven (estimates) |
+
+**Speed warning:** during one session the same full epoch took 106 s, with the GPU at
+about 550-630 MHz instead of about 1,935 MHz. The cause was not established; a laptop
+power or performance mode is suspected. Check the first epoch time of each long run.
+
+Settings comparison (`training/tune_stability.py`, logs in `results/tune_*`): 10,000
+training molecules, 30 epochs, seeds 0 and 1, main validation. Baseline: learning
+rate 5e-4, clip 5, batch 64, no ramp.
+
+| Variant | Standardised MAE (seed 0, seed 1) | Mean |
+|---|---|---|
+| baseline | 0.1260, 0.1262 | 0.1261 |
+| clip 100 | 0.1241, 0.1333 | 0.1287 |
+| batch 128 | 0.1460, 0.1455 | 0.1458 |
+| ramp 5 | 0.1223, 0.1232 | 0.1227 |
+| learning rate 1e-3 | 0.1141, 0.1156 | 0.1148 |
+| **1e-3 and ramp 5** | 0.1103, 0.1114 | **0.1108** |
+| 2e-3 and ramp 5 | 0.1178, 0.1076 | 0.1127 |
+
+- The clip stays at 5 although it rescales almost every step: 100 gave larger jumps in
+  validation error and no consistent gain.
+- Batch 128 had half as many updates in the same number of epochs.
+- The epoch count is a time budget; convergence on the full data has not been
+  measured. Check E0's curve.
+- S0 uses the same 150 epochs, so it gets fewer updates than E0.
 
 ### Phase 5: Training runs
 Freeze code and settings first and tag the commit. A later code change that affects
@@ -425,3 +465,6 @@ Minimum complete project: Phases 0–7 and 9.
 | 2026-11-27 | Non-covalent messages are summed | Lower validation MAE than mean on all 12 properties |
 | 2026-11-27 | Sum readout for polar and cv | cv lower on validation; polar a near tie and size-dependent |
 | 2026-11-27 | Sum-readout variance is the sum of per-atom variances | Grows with size, like the mean; assumes independent atom errors |
+| 2026-11-27 | Learning rate 1e-3 and a 5-epoch ramp into NLL | Lowest validation MAE of the settings compared |
+| 2026-11-27 | Keep gradient clip 5 and batch size 64 | Clip 100 was inconsistent; batch 128 was worse |
+| 2026-11-27 | 150 epochs for every run | About 11 h in total at 43 s per full epoch |

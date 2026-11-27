@@ -1,0 +1,33 @@
+run_name: tune_lr1e-3
+data:
+  split: main
+  train_set: train
+  val_set: val
+  train_subset: 10000
+  val_subset: null
+model:
+  hidden_dim: 128
+  num_layers: 3
+  dropout: 0.0
+  activation: relu
+  gate_mode: learned
+  ncov_aggr: sum
+  polar_readout: sum
+  cv_readout: sum
+  geom_basis: 32
+  ncov_basis: 48
+  vdw_clip: null
+train:
+  epochs: 30
+  batch_size: 64
+  lr: 0.001
+  lr_start_factor: 0.1
+  lr_warmup_epochs: 3
+  lr_end: 1.0e-06
+  weight_decay: 1.0e-05
+  clip_norm: 5.0
+  mse_warmup_epochs: 5
+  nll_ramp_epochs: 0
+  eval_batch_size: 256
+seed: 0
+commit: d9c16ae-modified
