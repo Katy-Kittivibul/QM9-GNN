@@ -92,7 +92,7 @@ class QM9Graphs(torch.utils.data.Dataset):
         data = cache['data']
         x = data['x'][_slice(cache, 'node', k)]
         graph = Data(x=x, y=data['y'][k:k + 1], counts=data['counts'][k:k + 1],
-                     mol_index=torch.tensor([self.ids[item]]))
+                     mol_id=torch.tensor([self.ids[item]]))
         # PyG offsets every attribute whose name contains "index" when batching
         for key, attr in (('edge_index', 'edge_attr'), ('edge_index_conj', 'edge_attr_conj'),
                           ('edge_index_ncov', 'edge_attr_ncov'), ('edge_index_geom', None)):

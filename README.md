@@ -66,10 +66,25 @@ This repository is undergoing a structured rework centered on **trustworthy ML f
 | **2. Features & Cache** | 128,972 sanitized QM9 molecules cached with MMFF94 non-covalent edges & cumulene fix | Done |
 | **3. Model & Loss** | Probabilistic `QEGNN` (613k params), radial bases, Gaussian NLL + MSE warm-up, design comparison | Done |
 | **4. Training Pipeline** | YAML configs, resuming, checkpointing by validation MAE, settings chosen on validation | Done |
-| **5–8. Experiments** | Ensemble (`E0–E4`), equal-gate baseline (`G0`), size-shift (`S0`), conformal & XAI evaluation | Planned |
+| **5. Training Runs** | Five main seeds (`E0–E4`), equal-gate baseline (`G0`), size-shift model (`S0`) | Done |
+| **6. Uncertainty** | Ensemble, calibration, sharpness, selective prediction, split conformal | Done |
+| **7. Explainability** | Gate weights, occlusion, Integrated Gradients, sanity and stability checks | Next |
+| **8. Size Shift** | `S0` on small and large molecules (optional transfer) | Planned |
+| **9. Write-up** | Final results, limitations, reproduction check | Planned |
 
 > [!NOTE]
-> **Legacy scripts:** `training/evaluate.py`, `xai/xai_attribution.py`, and `notebooks/visualise_results.py` are from the pre-rework prototype and do not run with the new code. They are scheduled to be replaced in Phases 6–7.
+> **Legacy scripts:** `xai/xai_attribution.py` and `notebooks/visualise_results.py` are from the pre-rework prototype and do not run with the new code. They are scheduled to be replaced in Phase 7.
+
+### Uncertainty Results (test set, 11,608 molecules)
+
+| Mean over 12 properties | Single model (average of 5) | Ensemble of 5 |
+|---|---|---|
+| Negative log-likelihood (standardised, lower is better) | -1.82 | -2.46 |
+| Coverage of the 90% interval, Gaussian | 76.7% | 94.1% |
+| Coverage of the 90% interval, after conformal | 90.2% | 90.0% |
+| Error left after removing the 50% most uncertain | 59% | 56% |
+
+Single models are overconfident, the ensemble is mostly too cautious, and split conformal calibration brings both close to the nominal level (an average guarantee, not one per molecule). Per-property tables and figures: [`results/uncertainty/test/`](results/uncertainty/test/summary.md).
 
 ---
 
@@ -125,9 +140,18 @@ python training/train.py --config configs/main.yaml --seed 0 --resume   # after 
 - Defaults are in `configs/base.yaml`: 100 epochs, batch size 64, learning rate 1e-3 with warm-up and cosine decay, 5 MSE epochs followed by a 5-epoch ramp into the Gaussian NLL. Override any value with `--set train.epochs=5`.
 - Each run writes `results/<run_name>_seed<seed>/` with `config.yaml`, `log.csv`, `last.pt` and `best.pt` (lowest mean standardised validation MAE). Checkpoints are not committed.
 - An existing run folder is only replaced with `--overwrite`. `--stop-after N` ends a session early.
-- On an RTX 3050 laptop GPU a full main-split epoch took 43 s, which suggests about 1.2 h per run. The same epoch once took 106 s while the machine was running slowly.
+- On an RTX 3050 laptop GPU a full main-split epoch took about 40 s at full speed and up to about 120 s when the machine slowed down. The seven runs took 16.4 h in total.
 
-### 5. Reproduce the Validation Comparisons (optional)
+### 5. Evaluate Uncertainty
+
+```bash
+python training/evaluate.py results/main_seed0 results/main_seed1 results/main_seed2 results/main_seed3 results/main_seed4 results/gate_equal_seed0 --sets val cal test
+python uncertainty/report.py    # calibrate on cal, report on test
+```
+
+`evaluate.py` needs each run's `best.pt`, so train the runs first.
+
+### 6. Reproduce the Validation Comparisons (optional)
 
 ```bash
 python training/compare_design.py --seeds 0 1    # aggregation and readout choices
@@ -154,11 +178,17 @@ python training/tune_stability.py --seeds 0 1    # learning rate, clipping, loss
 │   └── readout.py          # SumHead & AttentionalAggregation GraphHead
 ├── training/
 │   ├── train.py            # Config-driven training with checkpoints and resume
+│   ├── evaluate.py         # Saves per-molecule predictions of trained runs
 │   ├── config.py           # YAML configs with inheritance and overrides
 │   ├── losses.py           # Gaussian NLL, MSE warm-up and ramp
 │   ├── compare_design.py   # Validation comparison of aggregation & readout choices
 │   └── tune_stability.py   # Validation comparison of training settings
-├── tests/                  # Unit tests (splits, targets, features, dataset, model, training)
+├── uncertainty/
+│   ├── ensemble.py         # Mean and variance of the deep ensemble
+│   ├── conformal.py        # Split conformal quantiles
+│   ├── metrics.py          # NLL, coverage, rank correlation, selective error
+│   └── report.py           # Tables and figures
+├── tests/                  # Unit tests (splits, targets, features, dataset, model, training, uncertainty)
 ├── splits/                 # Committed split index JSONs
 ├── results/                # Saved experiment outputs
 └── docs/                   # Design notes & architecture documentation

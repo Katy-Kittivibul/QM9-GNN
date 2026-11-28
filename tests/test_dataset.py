@@ -70,6 +70,10 @@ class Dataset(unittest.TestCase):
         mask = batch.batch[batch.edge_index_ncov[0]] == 2
         self.assertTrue(torch.equal(batch.edge_index_ncov[:, mask], third))
 
+    def test_molecule_ids_survive_batching(self):
+        batch = next(iter(DataLoader(self.graphs, batch_size=len(SMILES))))
+        self.assertEqual(batch.mol_id.tolist(), IDS)
+
     def test_targets_and_counts_follow_ids(self):
         y, counts = targets_and_counts(self.cache, [30, 10])
         self.assertEqual(y[:, 0].tolist(), [2.0, 0.0])

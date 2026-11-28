@@ -411,22 +411,54 @@ Validation MAE at each run's best checkpoint:
 - `best.pt` and `last.pt` are not committed; they exist only on the training laptop.
 
 ### Phase 6: Evaluation and uncertainty (Q1)
-- [ ] Save per-molecule mean and variance for val, cal and test
-- [ ] Ensemble: mean = average of means; variance = average predicted variance
+- [x] Save per-molecule mean and variance for val, cal and test
+- [x] Ensemble: mean = average of means; variance = average predicted variance
       + variance of the means
-- [ ] Accuracy: MAE per property in correct units (single runs: mean ± std; ensemble)
-- [ ] Calibration: NLL; coverage at 50, 80, 90, 95%; reliability plots
-- [ ] Sharpness: interval width
-- [ ] Usefulness: rank correlation of uncertainty with absolute error; error against
+- [x] Accuracy: MAE per property in correct units (single runs: mean ± std; ensemble)
+- [x] Calibration: NLL; coverage at 50, 80, 90, 95%; reliability plots
+- [x] Sharpness: interval width
+- [x] Usefulness: rank correlation of uncertainty with absolute error; error against
       fraction of most-uncertain molecules removed
-- [ ] Conformal: split conformal on score |y − μ| / σ, per property, fitted on cal
+- [x] Conformal: split conformal on score |y − μ| / σ, per property, fitted on cal
       only; use the ⌈(n+1)(1−α)⌉ / n quantile
-- [ ] Compare: single model vs. ensemble, before vs. after conformal
-- [ ] G0 vs. E0–E4, described as indicative (one run)
+- [x] Compare: single model vs. ensemble, before vs. after conformal
+- [x] G0 vs. E0–E4, described as indicative (one run)
 
 **Note for the write-up:** QM9 labels are computed values, so predicted variance mostly
 reflects model limitations, not measurement noise. Coverage is guaranteed on average
 when calibration and test data are exchangeable, not for each molecule.
+
+**Result (2026-11-28):** `training/evaluate.py` saves predictions
+(`results/<run>/predictions.pt`, not committed), `uncertainty/report.py` writes tables
+and figures to `results/uncertainty/` (`test` is the result; `val` was used to check
+the code first). Metrics and levels were fixed before test was scored; the only later
+change redrew a figure legend. 73 tests pass. Conformal multipliers use cal only.
+
+| Test set, mean over 12 properties | E0-E4 single (average) | Ensemble | G0 |
+|---|---|---|---|
+| NLL (standardised, lower is better) | -1.82 | -2.46 | -1.83 |
+| Coverage at 90%, Gaussian | 76.7% | 94.1% | 76.5% |
+| Coverage at 90%, conformal | 90.2% | 90.0% | 90.0% |
+| Spearman, sigma vs. absolute error | 0.41 | 0.44 | 0.42 |
+| MAE left after removing the 50% most uncertain | 0.59 | 0.56 | not tabulated |
+
+- **Accuracy:** the ensemble's MAE is 13-43% below the single-model average (u0 0.0200
+  to 0.0159 eV, r2 1.55 to 0.88).
+- **Calibration:** single models are overconfident, most on the four energies (66-70%
+  coverage at 90%). The ensemble is mostly too wide (r2 99.5% at 90%; 62% coverage at
+  50% on average).
+- **Conformal:** at 90%, every property and model is within 1.4 points of nominal.
+- **Sharpness at 90% conformal:** ensemble intervals are 17-42% narrower than the
+  single-model average.
+- **Usefulness:** sigma ranks errors moderately (ensemble Spearman from 0.27 for zpve
+  to 0.52 for dipole). Removing the most uncertain half leaves 0.56 of the error;
+  ranking by the true error would leave 0.28.
+- **G0 (one run, indicative):** MAE higher than the E average on r2 (+46%) and dipole
+  (+15%), 6% higher on homo, lumo and gap, 1-7% lower on the other seven. Its
+  calibration is much like a single main model's.
+- **Not measured:** coverage within subgroups (for example by molecule size).
+- **Fix:** batching shifted the stored molecule id, because its name contained "index".
+  It is now `mol_id`; training never read it.
 
 ### Phase 7: Explainability (Q2)
 Same fixed set of test molecules for every method and member (start with 500).
@@ -518,3 +550,4 @@ Hours are summed epoch times. The metric is the mean standardised validation MAE
 | 2026-11-27 | Keep gradient clip 5 and batch size 64 | Clip 100 was inconsistent; batch 128 was worse |
 | 2026-11-27 | 150 epochs for every run | About 11 h in total at 43 s per full epoch |
 | 2026-11-27 | 100 epochs instead of 150, before any Phase 5 run | Limited laptop hardware; the aim is to show the method, not the lowest error. The effect on error was not measured |
+| 2026-11-28 | Ensemble variance divides the spread of the means by M; NLL is reported in standardised units | Moments of the mixture; comparable across properties and with the training logs |
