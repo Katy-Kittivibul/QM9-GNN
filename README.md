@@ -102,7 +102,7 @@ Limits: a switched-off stream is an input the model never trained on; Integrated
 
 ### Known Data Issue
 
-The formal charges in `gdb9.sdf` give about 19% of the molecules used a non-zero net charge, although QM9 properties were computed for neutral molecules. The input features (formal charge, MMFF94 charges, electrostatic term) copy these charges, so they are wrong for those molecules; targets are unaffected. Test error is higher on them (ensemble mean standardised MAE 0.039 against 0.028). This is not repaired in the current runs.
+The formal charges in `gdb9.sdf` give about 19% of the molecules used a non-zero net charge, although QM9 properties were computed for neutral molecules. The input features (formal charge, MMFF94 charges, electrostatic term) copy these charges, so they are wrong for those molecules; targets are unaffected. Test error is higher on them (ensemble mean standardised MAE 0.039 against 0.028). It was found after training; the models are kept and the issue is reported rather than repaired.
 
 ---
 

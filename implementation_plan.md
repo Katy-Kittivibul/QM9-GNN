@@ -514,10 +514,10 @@ validation molecules and one model. All tests pass.
 - **Completeness:** E1 passed for 95.2%, the others for at least 99.8%; the largest
   gap was 4.2 times its limit.
 - **Features:** the MMFF94 charge has the largest attribution share for 8 properties
-  (dipole, homo, lumo, gap and the four energies; 12-20%). See the open issue below.
+  (dipole, homo, lumo, gap and the four energies; 12-20%). See the data issue below.
 - **Not done:** Shapley values; edge or geometry attributions.
 
-**Open issue (found 2026-11-28, affects Phases 2-7, not repaired):** QM9 properties
+**Known data issue (found 2026-11-28, affects Phases 2-7; kept and reported):** QM9 properties
 were computed for neutral molecules, but the formal charges in `gdb9.sdf` give 13,719
 of the 73,514 main train, val and test molecules (18.7%) a net charge from -2 to +5
 (for example gdb_120377, +2). The features copy the file, so formal charges, MMFF94
@@ -602,3 +602,4 @@ Hours are summed epoch times. The metric is the mean standardised validation MAE
 | 2026-11-28 | IG: midpoint rule, 256 steps doubled to 2048 until each gap is within 5% of the change or 0.01 sd | A 1% limit was too slow on the laptop |
 | 2026-11-28 | IG of randomised models on the first 100 of the 500 molecules | Run time |
 | 2026-11-28 | Faithfulness also compares with removing heavy atoms first | Tests whether IG adds anything beyond knowing the element |
+| 2026-11-28 | Keep the trained models and report the `gdb9.sdf` charge issue instead of repairing it (owner's choice) | The aim is to show the method; a repair needs a new cache, seven retrained runs (16 h before) and new evaluation |
