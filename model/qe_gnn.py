@@ -81,8 +81,12 @@ class QEGNN(nn.Module):
                              cosine_cutoff(data.dist_geom, GEOMETRY_CUTOFF)),
         ]
 
-    def forward(self, data):
-        streams = self.encode(data)
+    def forward(self, data, keep=None):
+        """keep: optional bool [4] in STREAM_NAMES order, for switching streams off."""
+        return self.decode(self.encode(data), data, keep)
+
+    def decode(self, streams, data, keep=None):
+        """Fuse the stream representations and apply the heads."""
         batch, size = data.batch, None
         if batch is None:  # a single graph that was not batched
             batch, size = data.x.new_zeros(len(data.x), dtype=torch.long), 1
@@ -91,7 +95,7 @@ class QEGNN(nn.Module):
 
         means, variances, alphas = [], [], []
         for task_idx, name in enumerate(PROP_NAMES):
-            fused, alpha = self.fusion(streams, task_idx)
+            fused, alpha = self.fusion(streams, task_idx, keep)
             fused = self.norm(fused)
             if self.readouts[name] == 'sum':
                 mean, var = self.heads[name](fused, batch, size)

@@ -68,12 +68,9 @@ This repository is undergoing a structured rework centered on **trustworthy ML f
 | **4. Training Pipeline** | YAML configs, resuming, checkpointing by validation MAE, settings chosen on validation | Done |
 | **5. Training Runs** | Five main seeds (`E0–E4`), equal-gate baseline (`G0`), size-shift model (`S0`) | Done |
 | **6. Uncertainty** | Ensemble, calibration, sharpness, selective prediction, split conformal | Done |
-| **7. Explainability** | Gate weights, occlusion, Integrated Gradients, sanity and stability checks | Next |
-| **8. Size Shift** | `S0` on small and large molecules (optional transfer) | Planned |
+| **7. Explainability** | Gate weights, occlusion, Integrated Gradients, sanity and stability checks | Done |
+| **8. Size Shift** | `S0` on small and large molecules (optional transfer) | Next |
 | **9. Write-up** | Final results, limitations, reproduction check | Planned |
-
-> [!NOTE]
-> **Legacy scripts:** `xai/xai_attribution.py` and `notebooks/visualise_results.py` are from the pre-rework prototype and do not run with the new code. They are scheduled to be replaced in Phase 7.
 
 ### Uncertainty Results (test set, 11,608 molecules)
 
@@ -85,6 +82,27 @@ This repository is undergoing a structured rework centered on **trustworthy ML f
 | Error left after removing the 50% most uncertain | 59% | 56% |
 
 Single models are overconfident, the ensemble is mostly too cautious, and split conformal calibration brings both close to the nominal level (an average guarantee, not one per molecule). Per-property tables and figures: [`results/uncertainty/test/`](results/uncertainty/test/summary.md).
+
+### Explanation Results (500 test molecules, 5 models)
+
+| Test (mean over 12 properties) | Result |
+|---|---|
+| Do gate weights and occlusion rank the streams alike? (rank correlation per molecule) | 0.40 |
+| Agreement between seeds: gate / occlusion (streams), Integrated Gradients (atoms) | 0.37 / 0.23 / 0.51 |
+| Prediction change after removing 20% of atoms: IG-ranked / random / heavy atoms first | 0.89 / 0.39 / 0.57 |
+| IG rank correlation with a randomised model (with another trained model) | 0.12 (0.51) |
+
+- **The fusion gate is not a reliable explanation.** It agrees only partly with occlusion (not at all for HOMO, LUMO and gap), and its stream weights change between training seeds.
+- **Integrated Gradients passes the tests used here** better than the stream-level views, but two trained models still agree only moderately on which atoms matter.
+- One stream-level finding holds in all five models: `r2` depends mainly on the non-covalent stream.
+
+Limits: a switched-off stream is an input the model never trained on; Integrated Gradients covers node features only, from a zero baseline; the removal test uses that same baseline, which favours it. Tables and figures: [`results/xai/test/`](results/xai/test/summary.md).
+
+![Faithfulness test](results/xai/test/faithfulness.png)
+
+### Known Data Issue
+
+The formal charges in `gdb9.sdf` give about 19% of the molecules used a non-zero net charge, although QM9 properties were computed for neutral molecules. The input features (formal charge, MMFF94 charges, electrostatic term) copy these charges, so they are wrong for those molecules; targets are unaffected. Test error is higher on them (ensemble mean standardised MAE 0.039 against 0.028). This is not repaired in the current runs.
 
 ---
 
@@ -151,7 +169,16 @@ python uncertainty/report.py    # calibrate on cal, report on test
 
 `evaluate.py` needs each run's `best.pt`, so train the runs first.
 
-### 6. Reproduce the Validation Comparisons (optional)
+### 6. Explain the Predictions
+
+```bash
+python xai/run.py       # 500 test molecules, E0-E4; about 75 minutes on the laptop GPU
+python xai/report.py    # tables, figures and atom maps
+```
+
+`run.py` skips models it has already finished.
+
+### 7. Reproduce the Validation Comparisons (optional)
 
 ```bash
 python training/compare_design.py --seeds 0 1    # aggregation and readout choices
@@ -188,7 +215,15 @@ python training/tune_stability.py --seeds 0 1    # learning rate, clipping, loss
 │   ├── conformal.py        # Split conformal quantiles
 │   ├── metrics.py          # NLL, coverage, rank correlation, selective error
 │   └── report.py           # Tables and figures
-├── tests/                  # Unit tests (splits, targets, features, dataset, model, training, uncertainty)
+├── xai/
+│   ├── gate.py             # Gate weights per molecule
+│   ├── occlusion.py        # Predictions with one stream switched off
+│   ├── integrated_gradients.py # Node-feature attributions with a completeness check
+│   ├── tests.py            # Faithfulness, randomisation and rank-correlation checks
+│   ├── run.py              # Computes all explanations
+│   ├── report.py           # Tables and figures
+│   └── atom_maps.py        # Attributions drawn on the molecule
+├── tests/                  # Unit tests (splits, targets, features, dataset, model, training, uncertainty, xai)
 ├── splits/                 # Committed split index JSONs
 ├── results/                # Saved experiment outputs
 └── docs/                   # Design notes & architecture documentation

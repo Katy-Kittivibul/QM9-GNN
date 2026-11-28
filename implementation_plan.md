@@ -162,7 +162,8 @@ splits/         main.json, size.json
 model/          qe_gnn.py and modules
 training/       train.py, losses.py, evaluate.py
 uncertainty/    ensemble.py, conformal.py, metrics.py
-xai/            gate.py, occlusion.py, integrated_gradients.py, tests.py
+xai/            gate.py, occlusion.py, integrated_gradients.py, tests.py, run.py,
+                report.py, atom_maps.py
 tests/          pytest checks
 results/<run>/  checkpoint, config, log, predictions
 legacy/         old results (not committed)
@@ -463,21 +464,67 @@ change redrew a figure legend. 73 tests pass. Conformal multipliers use cal only
 ### Phase 7: Explainability (Q2)
 Same fixed set of test molecules for every method and member (start with 500).
 
-- [ ] Gate weights per property
-- [ ] Occlusion: set one stream's weight to zero, renormalise the rest, measure the
+- [x] Gate weights per property
+- [x] Occlusion: set one stream's weight to zero, renormalise the rest, measure the
       change in prediction and in error
-- [ ] Integrated Gradients on node features; check that attributions sum to the
+- [x] Integrated Gradients on node features; check that attributions sum to the
       prediction change and raise the step count until they do
-- [ ] Agreement: gate ranking vs. occlusion ranking per property
-- [ ] Faithfulness: remove top-ranked atom features vs. random ones
-- [ ] Sanity check: randomise weights; explanations should change
-- [ ] Stability: rank correlation and mean ± std across E0–E4
-- [ ] Atom maps: draw the same molecule the model was given
+- [x] Agreement: gate ranking vs. occlusion ranking per property
+- [x] Faithfulness: remove top-ranked atom features vs. random ones
+- [x] Sanity check: randomise weights; explanations should change
+- [x] Stability: rank correlation and mean ± std across E0–E4
+- [x] Atom maps: draw the same molecule the model was given
 - [ ] Optional: exact stream Shapley values (16 combinations)
 
 **Limitations to state:** a switched-off stream is an input the model never trained on;
 Integrated Gradients here covers node features, not edges or geometry; the zero
 baseline is a choice.
+
+**Result (2026-11-28):** `xai/run.py` explains 500 random test molecules (sample seed
+42) with each of E0-E4; `xai/report.py` writes tables and figures to
+`results/xai/test/` (raw values are not committed). Methods and limits were set using
+validation molecules and one model. All tests pass.
+
+| Question (mean over 12 properties) | Result |
+|---|---|
+| Gate vs. occlusion, stream rank correlation (set averages / per molecule) | 0.44 / 0.40 |
+| Same top stream per molecule (chance 25%) | 55% |
+| Agreement between members: gate / occlusion / IG over atoms | 0.37 / 0.23 / 0.51 |
+| Change after removing 20% of atoms: IG / random / heavy atoms first (training sd) | 0.89 / 0.39 / 0.57 |
+| IG rank correlation, trained vs. all weights random (another trained member) | 0.12 (0.51) |
+| IG completeness passed (molecule-member pairs) | 99.0% |
+
+- **Gate:** covalent always gets the least weight (0.03-0.11, spread 0.01-0.04).
+  Geometry has the largest mean weight for 8 properties and non-covalent for 4, but
+  members differ by 0.12-0.24 on those streams.
+- **Occlusion:** r2 depends on the non-covalent stream in every member (86% of the
+  summed change, error 125 times larger without it). Most other stream rankings vary
+  strongly between members.
+- **Agreement:** fair for zpve, r2 and cv (0.72-0.84), absent for homo, lumo and gap
+  (-0.28 to 0.24). The covalent stream matters more under occlusion than its gate
+  weight suggests. The gate weights should not be read as stream importance.
+- **Faithfulness:** removing IG's top atoms changes predictions 1.6-2.8 times more
+  than random removal and 1.3-2.1 times more than heavy-atoms-first at 20%. At 50% it
+  ties with heavy-atoms-first. The test removes features by setting them to the IG
+  baseline, which favours IG, and measures change, not error.
+- **Sanity:** IG passes (0.12-0.25 against randomised models; heavy atoms only -0.01
+  to 0.16; reference 0.51 and 0.49). The stream-level checks rest on four items:
+  occlusion of a model with random heads resembles the trained model (0.41) more than
+  another trained member does (0.23), so that check separates nothing.
+- **Completeness:** E1 passed for 95.2%, the others for at least 99.8%; the largest
+  gap was 4.2 times its limit.
+- **Features:** the MMFF94 charge has the largest attribution share for 8 properties
+  (dipole, homo, lumo, gap and the four energies; 12-20%). See the open issue below.
+- **Not done:** Shapley values; edge or geometry attributions.
+
+**Open issue (found 2026-11-28, affects Phases 2-7, not repaired):** QM9 properties
+were computed for neutral molecules, but the formal charges in `gdb9.sdf` give 13,719
+of the 73,514 main train, val and test molecules (18.7%) a net charge from -2 to +5
+(for example gdb_120377, +2). The features copy the file, so formal charges, MMFF94
+charges and the electrostatic term are chemically wrong for at least these molecules.
+Targets are not affected. On test, the ensemble's mean standardised MAE is 0.0385 for
+these molecules and 0.0284 for the rest (u0 1.85 times); this is a correlation, and
+these molecules may be harder for other reasons.
 
 ### Phase 8: Size shift (Q3), then optional transfer (Q4)
 - [ ] S0 on small_test and large_test: accuracy, calibration, uncertainty ranking
@@ -551,3 +598,7 @@ Hours are summed epoch times. The metric is the mean standardised validation MAE
 | 2026-11-27 | 150 epochs for every run | About 11 h in total at 43 s per full epoch |
 | 2026-11-27 | 100 epochs instead of 150, before any Phase 5 run | Limited laptop hardware; the aim is to show the method, not the lowest error. The effect on error was not measured |
 | 2026-11-28 | Ensemble variance divides the spread of the means by M; NLL is reported in standardised units | Moments of the mixture; comparable across properties and with the training logs |
+| 2026-11-28 | A stream is occluded by removing its gate logit before the softmax | The remaining weights renormalise exactly; the gate still reads all four streams |
+| 2026-11-28 | IG: midpoint rule, 256 steps doubled to 2048 until each gap is within 5% of the change or 0.01 sd | A 1% limit was too slow on the laptop |
+| 2026-11-28 | IG of randomised models on the first 100 of the 500 molecules | Run time |
+| 2026-11-28 | Faithfulness also compares with removing heavy atoms first | Tests whether IG adds anything beyond knowing the element |
