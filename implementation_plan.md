@@ -360,14 +360,55 @@ rate 5e-4, clip 5, batch 64, no ramp.
 Freeze code and settings first and tag the commit. A later code change that affects
 training means rerunning all compared models.
 
-- [ ] E0, then check it against the gate below
-- [ ] E1–E4
-- [ ] G0
-- [ ] S0
+- [x] E0, then check it against the gate below
+- [x] E1–E4
+- [x] G0
+- [x] S0
 
 **Gate after E0:** validation u0 MAE well below the atom-count baseline (0.860 eV), and
 no property near its baseline error (Phase 1 table). If it fails, fix
 before spending time on more runs.
+
+**Result (2026-11-28):** all seven runs completed 100 epochs at commit `d338d0e`
+(tag `training-freeze`). The gate passed: E0 u0 MAE 0.0202 eV, and no property above
+14% of its baseline error. For each run the configuration matches its file,
+`best.pt` matches the lowest MAE in the log, the target transform and scaler match a
+fit on its training set, and re-validating `best.pt` reproduces the logged MAE (within
+1e-8). Test and calibration sets were not read.
+
+Validation MAE at each run's best checkpoint:
+
+| Property | E0–E4 mean ± std | G0 | G0 vs. E mean | S0 (small_val) |
+|---|---|---|---|---|
+| dipole (D) | 0.156 ± 0.008 | 0.180 | +16% | 0.323 |
+| polar (a₀³) | 0.191 ± 0.009 | 0.181 | −5% | 0.197 |
+| homo (eV) | 0.0647 ± 0.0018 | 0.0680 | +5% | 0.0711 |
+| lumo (eV) | 0.0611 ± 0.0015 | 0.0652 | +7% | 0.0723 |
+| gap (eV) | 0.0875 ± 0.0023 | 0.0900 | +3% | 0.0978 |
+| r2 (a₀²) | 1.58 ± 0.11 | 2.33 | +48% | 2.05 |
+| zpve (eV) | 0.0043 ± 0.0002 | 0.0040 | −7% | 0.0068 |
+| u0 (eV) | 0.0206 ± 0.0009 | 0.0202 | −2% | 0.0236 |
+| u298 (eV) | 0.0210 ± 0.0008 | 0.0205 | −2% | 0.0238 |
+| h298 (eV) | 0.0208 ± 0.0006 | 0.0205 | −2% | 0.0239 |
+| g298 (eV) | 0.0210 ± 0.0007 | 0.0206 | −2% | 0.0240 |
+| cv (cal/mol·K) | 0.067 ± 0.004 | 0.062 | −7% | 0.083 |
+| mean standardised | 0.0379 ± 0.0013 | 0.0400 | +6% | 0.0514 |
+
+- The std is over five seeds (sample standard deviation).
+- G0 (one run) has higher error on r2, dipole, lumo, homo and gap, and slightly lower
+  error on the other seven. Only the r2, dipole and lumo differences exceed two
+  seed standard deviations. Indicative only.
+- S0 is not comparable with E0: other molecules, less training data, other
+  standardisation.
+- Validation NLL was lowest at epochs 66–75 in every run and higher at the chosen
+  checkpoint, while the MAE kept falling: probably growing overconfidence. It is
+  strongest in S0 (-1.61 to -0.87; u0 -1.85 to 0.35). The checkpoint rule stays as
+  fixed; Phase 6 measures calibration.
+- The gradient clip rescaled almost every step in E0 (median norm about 100 late in
+  training, limit 5).
+- Training took 16.4 h in total against 7.5 h estimated: full-split epochs ranged
+  from 39 to 123 s (speed warning in Phase 4; cause not established).
+- `best.pt` and `last.pt` are not committed; they exist only on the training laptop.
 
 ### Phase 6: Evaluation and uncertainty (Q1)
 - [ ] Save per-molecule mean and variance for val, cal and test
@@ -449,7 +490,15 @@ Minimum complete project: Phases 0–7 and 9.
 
 | Run | Date | Commit | Epochs | Hours | Best val metric | Notes |
 |---|---|---|---|---|---|---|
-| | | | | | | |
+| E0 | 2026-11-27 | d338d0e | 100 | 1.13 | 0.0373 (epoch 100) | Passed the gate |
+| E1 | 2026-11-27 to 28 | d338d0e | 100 | 2.89 | 0.0396 (epoch 99) | Slow epochs in part |
+| E2 | 2026-11-28 | d338d0e | 100 | 2.88 | 0.0364 (epoch 99) | Slow epochs in part |
+| E3 | 2026-11-28 | d338d0e | 100 | 3.03 | 0.0374 (epoch 100) | Slow throughout |
+| E4 | 2026-11-28 | d338d0e | 100 | 3.04 | 0.0388 (epoch 100) | Slow throughout |
+| G0 | 2026-11-28 | d338d0e | 100 | 2.58 | 0.0400 (epoch 100) | Equal gate; slow throughout |
+| S0 | 2026-11-28 | d338d0e | 100 | 0.85 | 0.0514 (epoch 100) | small_train, small_val |
+
+Hours are summed epoch times. The metric is the mean standardised validation MAE.
 
 ## 8. Decision log
 
