@@ -69,8 +69,8 @@ This repository is undergoing a structured rework centered on **trustworthy ML f
 | **5. Training Runs** | Five main seeds (`E0–E4`), equal-gate baseline (`G0`), size-shift model (`S0`) | Done |
 | **6. Uncertainty** | Ensemble, calibration, sharpness, selective prediction, split conformal | Done |
 | **7. Explainability** | Gate weights, occlusion, Integrated Gradients, sanity and stability checks | Done |
-| **8. Size Shift** | `S0` on small and large molecules (optional transfer) | Next |
-| **9. Write-up** | Final results, limitations, reproduction check | Planned |
+| **8. Size Shift** | `S0` on small and large molecules (optional transfer not done) | Done |
+| **9. Write-up** | Final results, limitations, reproduction check | Next |
 
 ### Uncertainty Results (test set, 11,608 molecules)
 
@@ -99,6 +99,23 @@ Single models are overconfident, the ensemble is mostly too cautious, and split 
 Limits: a switched-off stream is an input the model never trained on; Integrated Gradients covers node features only, from a zero baseline; the removal test uses that same baseline, which favours it. Tables and figures: [`results/xai/test/`](results/xai/test/summary.md).
 
 ![Faithfulness test](results/xai/test/faithfulness.png)
+
+### Size-Shift Results (one model trained on at most 8 heavy atoms)
+
+| Mean over 12 properties | Small test (3,226) | 9 heavy atoms (12,000) |
+|---|---|---|
+| Coverage of the 90% interval, Gaussian | 70.2% | 20.0% |
+| Coverage of the 90% interval, conformal (calibrated on small molecules) | 89.8% | 28.1% |
+| Rank correlation of uncertainty with error | 0.41 | 0.25 |
+
+- **Errors grow sharply with one more heavy atom:** 1.4-1.9 times for dipole and orbital energies, 4-7 times for the total energies, and 29-57 times for `cv`, `polar`, `zpve` and `r2`.
+- **The last four are under-predicted for essentially every molecule,** although predictions stay highly correlated with the true values.
+- **The model does not know it is failing:** its median predicted sigma rises by only 1.0-1.3 times, and the gate weights barely change.
+- **Conformal calibration does not transfer:** its guarantee needs calibration and test molecules to be alike.
+
+Tables and figures: [`results/size_shift/`](results/size_shift/small_test_vs_large_test/summary.md).
+
+![Reliability under size shift](results/size_shift/small_test_vs_large_test/reliability.png)
 
 ### Known Data Issue
 
@@ -178,7 +195,14 @@ python xai/report.py    # tables, figures and atom maps
 
 `run.py` skips models it has already finished.
 
-### 7. Reproduce the Validation Comparisons (optional)
+### 7. Size Shift
+
+```bash
+python training/evaluate.py results/size_seed0 --sets small_val small_cal small_test large_test
+python uncertainty/size_shift.py
+```
+
+### 8. Reproduce the Validation Comparisons (optional)
 
 ```bash
 python training/compare_design.py --seeds 0 1    # aggregation and readout choices
@@ -214,7 +238,8 @@ python training/tune_stability.py --seeds 0 1    # learning rate, clipping, loss
 │   ├── ensemble.py         # Mean and variance of the deep ensemble
 │   ├── conformal.py        # Split conformal quantiles
 │   ├── metrics.py          # NLL, coverage, rank correlation, selective error
-│   └── report.py           # Tables and figures
+│   ├── report.py           # Tables and figures
+│   └── size_shift.py       # S0 on small and large molecules
 ├── xai/
 │   ├── gate.py             # Gate weights per molecule
 │   ├── occlusion.py        # Predictions with one stream switched off

@@ -161,7 +161,7 @@ data/           make_splits.py, targets.py, features.py, build_cache.py, dataset
 splits/         main.json, size.json
 model/          qe_gnn.py and modules
 training/       train.py, losses.py, evaluate.py
-uncertainty/    ensemble.py, conformal.py, metrics.py
+uncertainty/    ensemble.py, conformal.py, metrics.py, report.py, size_shift.py
 xai/            gate.py, occlusion.py, integrated_gradients.py, tests.py, run.py,
                 report.py, atom_maps.py
 tests/          pytest checks
@@ -527,13 +527,57 @@ these molecules and 0.0284 for the rest (u0 1.85 times); this is a correlation, 
 these molecules may be harder for other reasons.
 
 ### Phase 8: Size shift (Q3), then optional transfer (Q4)
-- [ ] S0 on small_test and large_test: accuracy, calibration, uncertainty ranking
-- [ ] Conformal calibrated on small_cal, tested on both
-- [ ] Gate and occlusion results on both
+- [x] S0 on small_test and large_test: accuracy, calibration, uncertainty ranking
+- [x] Conformal calibrated on small_cal, tested on both
+- [x] Gate and occlusion results on both
 
 S0 gives predicted variance only, no ensemble disagreement. State this.
 It also trains on less data than E0, so compare S0 with itself (small vs. large), not
 with the ensemble.
+
+**Result (2026-11-29):** `uncertainty/size_shift.py` compares S0 on small_test (3,226
+molecules) with large_test (12,000, 9 heavy atoms) and writes
+`results/size_shift/small_test_vs_large_test/`. The code was checked on small_val
+first. Gate and occlusion use every molecule of both sets. The correlation and mean
+columns were added after the test results were seen, to describe the failure. All
+tests pass.
+
+| Property | MAE small to large | Large / small | Coverage at 90%, conformal, small to large |
+|---|---|---|---|
+| dipole (D) | 0.336 to 0.463 | 1.4 | 89.2% to 73.3% |
+| homo (eV) | 0.074 to 0.116 | 1.6 | 90.6% to 74.2% |
+| lumo (eV) | 0.073 to 0.132 | 1.8 | 90.3% to 64.4% |
+| gap (eV) | 0.099 to 0.190 | 1.9 | 90.3% to 64.6% |
+| g298 (eV) | 0.026 to 0.104 | 4.1 | 88.6% to 35.9% |
+| u0, u298, h298 (eV) | about 0.026 to 0.17 | 6.6-6.7 | about 89% to 8% |
+| cv (cal/(mol K)) | 0.080 to 2.30 | 29 | 91.1% to 0.0% |
+| polar (a0^3) | 0.191 to 6.69 | 35 | 89.8% to 0.1% |
+| zpve (eV) | 0.0069 to 0.308 | 45 | 90.3% to 0.0% |
+| r2 (a0^2) | 2.09 to 120 | 57 | 91.0% to 0.0% |
+
+- **Accuracy:** every property is worse on larger molecules but still beats predicting
+  the training mean (plus atom reference): 12-60% of that error.
+- **Kind of failure:** polar, r2, zpve and cv are under-predicted for essentially every
+  molecule (bias equals minus the MAE), and the predicted mean rises by only 38-57% as
+  much as the true mean. The four energies are mostly over-predicted. Predictions stay
+  correlated with targets (0.98 or more except dipole 0.89 and homo 0.97), so the
+  level is wrong more than the ordering.
+- **Possible causes, not tested:** zpve, polar and cv are summed over atoms but are
+  centred by a constant training mean with no per-element reference, so the sum does
+  not extend naturally to more atoms; r2 uses attention pooling, a weighted average.
+- **Uncertainty does not warn:** the median sigma is only 1.0-1.3 times larger on
+  large_test, and sigma separates large from small molecules poorly (mean AUROC 0.59;
+  0.48 for cv). Mean NLL goes from -0.38 to 530.
+- **Coverage:** at nominal 90%, the mean over properties falls from 70.2% to 20.0%
+  (Gaussian) and from 89.8% to 28.1% (conformal). Conformal calibration on small_cal
+  carries no guarantee for large molecules.
+- **Ranking errors:** mean Spearman falls from 0.41 to 0.25; it is negative for zpve
+  and cv, where removing uncertain molecules does not lower the error.
+- **Streams:** gate weights move by at most 0.03 and the occlusion ranking is nearly
+  unchanged (rank correlation 0.93), so neither view signals the failure. S0 also puts
+  most gate weight on the non-covalent stream, unlike E0-E4.
+- **Limits:** one model; one kind of shift (9 heavy atoms); 19.8% of large_test and
+  15.8% of small_test have the net-charge data issue.
 
 Optional, only after everything above is written up:
 - [ ] T1: fine-tune S0 on large_finetune, stop on large_finetune_val
@@ -603,3 +647,4 @@ Hours are summed epoch times. The metric is the mean standardised validation MAE
 | 2026-11-28 | IG of randomised models on the first 100 of the 500 molecules | Run time |
 | 2026-11-28 | Faithfulness also compares with removing heavy atoms first | Tests whether IG adds anything beyond knowing the element |
 | 2026-11-28 | Keep the trained models and report the `gdb9.sdf` charge issue instead of repairing it (owner's choice) | The aim is to show the method; a repair needs a new cache, seven retrained runs (16 h before) and new evaluation |
+| 2026-11-29 | Size-shift gate and occlusion use all molecules of both sets, not a sample | Only forward passes are needed |
