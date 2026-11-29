@@ -28,6 +28,8 @@ replaces an earlier one, the later row holds.
 | 2026-11-29 | Size-shift gate and occlusion use all molecules of both sets, not a sample | Only forward passes are needed |
 | 2026-11-29 | Optional transfer learning (T1, T2) not done | Lowest priority in the plan; the project is complete without it |
 | 2026-11-29 | Replace the prototype's documents with `METHODS.md` and this file | They described three streams, other features and another loss |
+| 2026-11-29 | `data/qm9.py` adds the unreadable entries to the loader's skip list | A fresh install could not process QM9; the old environment had a hand-edited package |
+| 2026-11-29 | The environment file uses OpenBLAS instead of MKL | With MKL a fresh install stopped on a clash of two OpenMP runtimes |
 
 ## Checks and events worth knowing
 
@@ -44,5 +46,11 @@ replaces an earlier one, the later row holds.
 - **Test discipline.** Settings were chosen on validation. The explanation limits and
   the size-shift code were set using validation molecules. In Phase 8 the correlation
   and mean-prediction columns were added after the test results had been seen.
+- **Fresh-install check (2026-11-29).** The seven runs were trained in an environment
+  with `KMP_DUPLICATE_LIB_OK=TRUE`, which silences the OpenMP clash and which its
+  maker calls unsafe. In a new environment without it (OpenBLAS), the processed QM9
+  data, the feature cache and the split files were identical to the originals, and the
+  predictions of E0 (test) and S0 (large_test) matched the saved ones within 3e-6
+  standard deviations. Training itself was only tried for one short epoch.
 - **Molecule ids.** An evaluation-time fault shifted stored molecule ids during
   batching; it was found by a test and fixed. Training never read them.

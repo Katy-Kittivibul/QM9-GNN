@@ -8,6 +8,7 @@ All indices are positions in the processed PyG QM9 dataset.
 import argparse
 import json
 import os
+import sys
 
 # torch must be imported before numpy and rdkit, or its DLLs fail to load on Windows.
 import torch  # noqa: F401, I001
@@ -15,6 +16,7 @@ import numpy as np
 from rdkit import Chem, RDLogger
 
 PROJ_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, PROJ_ROOT)
 SPLIT_DIR = os.path.join(PROJ_ROOT, 'splits')
 SEED = 42
 
@@ -66,9 +68,9 @@ def make_size_split(eligible, heavy_atoms, seed=SEED):
 
 def find_eligible(root):
     """Split the PyG dataset into molecules that pass RDKit sanitization and the rest."""
-    from torch_geometric.datasets import QM9
+    from data.qm9 import load_qm9
 
-    dataset = QM9(root=root)
+    dataset = load_qm9(root)
     entries = {}
     for i in range(len(dataset)):
         data = dataset[i]

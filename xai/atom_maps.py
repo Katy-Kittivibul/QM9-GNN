@@ -20,9 +20,9 @@ NEGATIVE = (0.15, 0.49, 0.88)  # blue: lowers it
 
 def load_molecules(ids, root=os.path.join(PROJ_ROOT, 'qm9_data')):
     """{dataset index: sanitized molecule with explicit H} in the cache's atom order."""
-    from torch_geometric.datasets import QM9
+    from data.qm9 import load_qm9
 
-    dataset = QM9(root=root)
+    dataset = load_qm9(root)
     names = {dataset[i].name: i for i in ids}
     RDLogger.DisableLog('rdApp.*')
     supplier = Chem.SDMolSupplier(os.path.join(root, 'raw', 'gdb9.sdf'), removeHs=False,

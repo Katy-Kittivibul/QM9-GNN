@@ -588,13 +588,13 @@ Optional, only after everything above is written up:
 
 ### Phase 9: Write-up and release
 - [x] A script regenerates every figure and table from saved results
-- [ ] Rewrite `README.md`: question, data and splits, method, results, limitations,
+- [x] Rewrite `README.md`: question, data and splits, method, results, limitations,
       how to reproduce
-- [ ] Remove old claims ("attention matches physics", 47% to 24% ablation) unless the
+- [x] Remove old claims ("attention matches physics", 47% to 24% ablation) unless the
       new tests support them
-- [ ] State that the 3/5 subset makes results not directly comparable with published ones
-- [ ] Update or remove outdated files in `docs/` and references to ignored files
-- [ ] Fresh-clone check of the setup instructions
+- [x] State that the 3/5 subset makes results not directly comparable with published ones
+- [x] Update or remove outdated files in `docs/` and references to ignored files
+- [x] Fresh-clone check of the setup instructions
 - [ ] Confirm every method can be explained without notes
 - [ ] Delete `implementation_plan.md` and commit
 

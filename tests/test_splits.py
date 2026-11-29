@@ -61,11 +61,11 @@ class CommittedSplits(unittest.TestCase):
             self.assertTrue(set(combined) <= self.eligible)
 
     def test_size_rule(self):
-        from torch_geometric.datasets import QM9
+        from data.qm9 import load_qm9
         root = os.path.join(os.path.dirname(SPLIT_DIR), 'qm9_data')
         if not os.path.isdir(root):
             self.skipTest('qm9_data not present')
-        dataset = QM9(root=root)
+        dataset = load_qm9(root)
         for name, ids in self.size.items():
             heavy = [int((dataset[i].z > 1).sum()) for i in ids]
             if name.startswith('small'):

@@ -5,6 +5,9 @@ channels:
   - conda-forge
 dependencies:
   - python=3.11
+  # OpenBLAS instead of MKL: MKL brings a second OpenMP runtime that clashes with
+  # the one inside the PyTorch wheel and stops Python on Windows
+  - libblas=*=*openblas
   - rdkit=2026.03.1
   - numpy=2.4.3
   - scipy=1.17.1

@@ -60,9 +60,9 @@ def pack(molecules):
 
 
 def build(root, eligible):
-    from torch_geometric.datasets import QM9
+    from data.qm9 import load_qm9
 
-    dataset = QM9(root=root)
+    dataset = load_qm9(root)
     wanted = {}
     for i in eligible:
         data = dataset[i]

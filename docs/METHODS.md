@@ -24,6 +24,11 @@ from `gdb9.sdf`. 128,972 of 130,791 molecules are used; 1,819 are excluded becau
 their bond table gives a carbon a total bond order above four, so RDKit sanitization
 fails. No repair is attempted. The **net-charge issue** in section 10 affects the rest.
 
+The 130,791 are QM9's 133,885 entries without the 3,054 listed as uncharacterized and
+40 more: the PyTorch Geometric loader receives no molecule for them because of how it
+reads the file (`data/qm9.py`). They can be read otherwise, and are left out only to
+keep the data the splits were made from.
+
 | Split | Set | Molecules | Used for |
 |---|---|---|---|
 | main (random 3/5) | train | 54,168 | Fitting |
