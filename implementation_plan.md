@@ -587,7 +587,7 @@ Optional, only after everything above is written up:
 - [ ] Keep S0's target transform for T1
 
 ### Phase 9: Write-up and release
-- [ ] A script regenerates every figure and table from saved results
+- [x] A script regenerates every figure and table from saved results
 - [ ] Rewrite `README.md`: question, data and splits, method, results, limitations,
       how to reproduce
 - [ ] Remove old claims ("attention matches physics", 47% to 24% ablation) unless the

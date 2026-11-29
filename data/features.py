@@ -1,4 +1,4 @@
-"""Node features and the four edge streams of one molecule (see implementation_plan.md, 3.6-3.7).
+"""Node features and the four edge streams of one molecule (see docs/METHODS.md, 3).
 
 `featurize` expects a sanitized RDKit molecule with explicit hydrogens and a 3D
 conformer. All edges are stored in both directions.
