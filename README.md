@@ -57,7 +57,10 @@ We use 128,972 of QM9's 130,791 molecules (the other 1,819 fail RDKit sanitizati
 > [!IMPORTANT]
 > Because of the 3/5 subset and extra calibration split, these numbers cannot be compared directly with standard 110k/10k/10k QM9 results.
 
-We trained seven models for 100 epochs each: five seeds of the main model (`E0`–`E4`), one with equal stream weights (`G0`), and one on small molecules (`S0`). Hyperparameters were picked on validation only.
+We trained seven runs (100 epochs each, settings picked on validation only):
+- **`E0`–`E4` (5 seeds of the main model):** evaluated individually as "single models" and combined into a 5-model ensemble for accuracy, uncertainty, and seed-stability tests.
+- **`G0` (1 run, equal gate):** fixes all four stream weights to `0.25` to test whether the learned gate improves predictions.
+- **`S0` (1 run, size shift):** trained only on molecules with $\le 8$ heavy atoms to test how the model behaves on 9-heavy-atom molecules.
 
 ## Results
 
@@ -90,9 +93,9 @@ Full training numbers: [training summary](results/training/summary.md).
 | Rank correlation of uncertainty with error | 0.41 | 0.44 |
 | Error left after dropping top 50% uncertain (oracle: 28%) | 59% | 56% |
 
-- Single models are overconfident; the ensemble is slightly too wide.
-- Split conformal calibration fixes average coverage, and ensemble intervals are 17–42% narrower than single-model intervals.
-- Uncertainty only moderately separates small errors from large ones.
+- **Before calibration (raw Gaussian range):** When a single model gives a 90% confidence range, only **76.7%** of true test values actually land inside it (the range is too narrow). Combining all 5 models catches **94.1%** (slightly more cautious than needed).
+- **After conformal calibration:** We use the `cal` split to stretch or shrink the range so it hits 90% on practice data. On the test set, both land right on target (**90.2%** single, **90.0%** ensemble). At that same 90% coverage, the ensemble's range is **17–42% tighter** than a single model's.
+- **Can uncertainty spot big mistakes?** Only moderately. Dropping the 50% most uncertain molecules still leaves 56–59% of the error (compared to 28% if you could drop the true largest errors).
 
 ![Reliability on the test set](results/uncertainty/test/reliability.png)
 
