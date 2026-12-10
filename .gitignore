@@ -5,10 +5,7 @@ legacy/
 
 # --- Third-party papers and unpublished write-ups ---
 Papers/
-docs/QE_GNN_Manuscript_Preliminary.docx
-docs/QE_GNN_Research_Proposal.tex
-docs/QE_GNN.pdf
-docs/QE_GNN/
+docs/
 
 # --- Environments (never commit these) ---
 venv/
